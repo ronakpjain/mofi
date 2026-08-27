@@ -2134,6 +2134,9 @@ name = "mofi"
 version = "0.2.0"
 dependencies = [
  "image",
+ "objc2 0.6.1",
+ "objc2-app-kit",
+ "objc2-web-kit",
  "serde",
  "serde_json",
  "tauri",

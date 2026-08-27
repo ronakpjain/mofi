@@ -185,6 +185,34 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            // The main window must be created here so its WKWebView configuration can
+            // be customized before WebKit creates the webview.
+            let main_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .expect("main window config not found");
+
+            let mut main_window_builder =
+                tauri::WebviewWindowBuilder::from_config(app, main_config)?;
+
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::NSWritingToolsBehavior;
+            use objc2_web_kit::WKWebViewConfiguration;
+
+            let mtm = MainThreadMarker::new().expect("must be on the main thread");
+            let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+
+            unsafe {
+                configuration.setWritingToolsBehavior(NSWritingToolsBehavior::None);
+            }
+
+            main_window_builder = main_window_builder.with_webview_configuration(configuration);
+
+            main_window_builder.build()?;
+
             // --- macOS Agent App (no dock icon) ---
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 

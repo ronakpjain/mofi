@@ -13,6 +13,7 @@
         "windows": [
             {
                 "label": "main",
+                "create": false,
                 "title": "mofi",
                 "width": 600,
                 "height": 300,
