@@ -1,124 +1,164 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128@2x.png" alt="mofi icon" width="76" height="76" />
+
 # mofi
 
-A minimal, keyboard-first Spotlight replacement for macOS.
+**A minimal, keyboard-first Spotlight replacement for macOS.**
 
-**mofi** is built with [Svelte 5](https://svelte.dev/) and [Tauri v2](https://tauri.app/). It runs quietly in the macOS menu bar with no Dock icon, opens instantly via a global shortcut, and keeps a distraction-free terminal aesthetic (Hack Nerd Font + customizable Catppuccin Mocha colors).
+[![CI](https://github.com/ronakpjain/mofi/actions/workflows/ci.yml/badge.svg)](https://github.com/ronakpjain/mofi/actions/workflows/ci.yml)
+[![Release macOS](https://github.com/ronakpjain/mofi/actions/workflows/release-macos.yml/badge.svg)](https://github.com/ronakpjain/mofi/actions/workflows/release-macos.yml)
+[![Version](https://img.shields.io/badge/version-2.3.0-fab387?style=flat&labelColor=1e1e2e)](CHANGELOG.md)
+[![Platform](https://img.shields.io/badge/platform-macOS%20(arm64%20%7C%20x86__64)-cba6f7?style=flat&labelColor=1e1e2e)](#installation)
+[![License: MIT](https://img.shields.io/badge/license-MIT-a6e3a1?style=flat&labelColor=1e1e2e)](LICENSE)
 
-> **Platform support:** macOS only (`aarch64` and `x86_64`).
+<br />
+
+<img src="docs/screenshots/hero.png" alt="mofi launcher" width="600" />
+
+</div>
 
 ---
 
-## Features & Usage
+## Overview
+
+**mofi** is a fast, distraction-free macOS launcher built with [Svelte 5](https://svelte.dev/) and [Tauri v2](https://tauri.app/). It runs quietly in the menu bar with no Dock icon, opens geometrically centered on your active display with `Option+R`, and uses an offline natural-language intent classifier so you can type what you want without memorizing command prefixes.
+
+## Visual Tour
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/fuzzy-search.png" alt="Fuzzy app search" />
+      <p align="center"><sub><b>Fuzzy & Acronym Search</b> — <code>vsc</code> matches Visual Studio Code</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/calculator.png" alt="Natural-language calculator and unit converter" />
+      <p align="center"><sub><b>Calculator & Unit Converter</b> — natural math, bases, and units</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/files.png" alt="File and folder browser" />
+      <p align="center"><sub><b>File & Folder Browser</b> — browse paths or search files via Spotlight</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/alias.png" alt="Inline arbitrary-action alias creation" />
+      <p align="center"><sub><b>Inline Aliases</b> — bind names to URLs, apps, files, sys, snippets, or shell</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/screenshots/system.png" alt="Natural-language system actions" width="50%" />
+      <p align="center"><sub><b>System Actions</b> — Lock Screen, Sleep, Dark Mode, Open Config, Reload, Quit</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Features
 
 ### Natural-Language Intent Classifier
-You do **not** need to memorize separate prefixes to use mofi. A lightweight offline multinomial logistic regression classifier (`src/lib/intent/`, trained with `bun scripts/train_intent_classifier.ts`) classifies your query in real time into **app**, **calc**, **sys**, **file**, **search**, **cmd**, or **url** and displays the active mode badge in the search bar:
+You do **not** need to memorize separate prefixes to use mofi. A lightweight offline multinomial logistic regression model (`src/lib/intent/`, 97.2% 5-fold CV accuracy, zero runtime dependencies) classifies free-form queries in real time into **app**, **calc**, **sys**, **file**, **search**, **cmd**, or **url**:
 
-- **Apps:** `spotify`, `vsc`, `open slack`, `launch ghostty`
-- **Calculator & units:** `2 + 2`, `what is 15% of 240?`, `convert 72 f to c`, `how many km in 5 miles`, `255 to hex`
-- **System actions:** `turn on dark mode`, `lock my screen`, `put mac to sleep`, `edit mofi config`, `reload apps`, `quit mofi`
-- **Files & folders:** `open downloads folder`, `find resume.pdf`, `locate notes`, `~/`
-- **Web search & translate:** `how to center a div`, `github tauri v2`, `youtube lofi`, `translate bonjour`
-- **Custom aliases (any action):** `alias github = url: https://github.com`, `alias dl = file: ~/Downloads`, `alias night = sys: dark`, `alias email = copy: me@example.com`, `remove alias github` (auto-saved to `~/.config/mofi/mofi.toml`)
-- **Shell commands:** `brew update`, `killall Finder`, `run git status`
-- **Direct URLs:** `github.com`, `localhost:3000`, `go to docs.rs/tauri`
-
-Optional shorthand prefixes (`=`, `:`, `>`, `~/`, `/`, `g `, `gh `, `tr `) continue to work seamlessly if you prefer them.
-
-### 1. Application Search & Frecency
-- Scans `/Applications`, `~/Applications`, `/System/Applications`, and `/System/Library/CoreServices` recursively without descending into `.app` bundles or hidden folders.
-- **Fuzzy & acronym matching:** matches prefixes, substrings, camelCase, and word-boundary acronyms (for example, `vsc` → `Visual Studio Code`), underlining matched characters in place.
-- **Frecency ranking:** frequently and recently launched apps, aliases, and system actions automatically rise to the top (persisted in `~/.config/mofi/history.json`).
-
-### 2. Inline Calculator, Base Converter, & Unit Converter
-Type any expression directly—or prefix with `=` to force evaluation—and press `Enter` to copy the result to your clipboard.
-
-| Category | Examples |
+| Intent | Natural-language examples |
 | --- | --- |
-| Arithmetic & precedence | `(2 + 3) * 4`, `2^10`, `2(3 + 4)`, `0.1 + 0.2` |
-| Functions & constants | `sqrt(144)`, `cbrt(27)`, `abs(-9)`, `sin`, `cos`, `tan`, `log`, `log2`, `ln`, `round`, `floor`, `ceil`, `min`, `max`, `pow`, `=pi`, `2pi`, `=e`, `=tau` |
-| Percentages | `15% of 240`, `100 + 15%`, `200 - 25%` |
-| Programmer bases | `0xff`, `0b1010 + 5`, `255 to hex`, `0xff to dec`, `42 to bin`, `511 to oct` |
-| Temperature | `72 f to c`, `100 c in f`, `0 c to k` |
-| Length | `5 mi to km`, `180 cm in ft`, `12 in to mm`, `yd`, `m` |
-| Mass | `180 lb to kg`, `500 g in oz`, `mg` |
-| Data (binary 1024) | `1.5 gb to mb`, `2048 kb in mb`, `b`, `tb` |
-| Time | `2 h to s`, `90 min in h`, `ms`, `d`, `wk` |
+| **Apps** | `spotify`, `vsc`, `open slack`, `launch ghostty` |
+| **Calculator & Converters** | `2 + 2`, `what is 15% of 240?`, `convert 72 f to c`, `how many km in 5 miles`, `255 to hex` |
+| **Files & Folders** | `open downloads folder`, `find resume.pdf`, `locate notes`, `~/` |
+| **Custom Aliases** | `alias github = url: https://github.com`, `alias dl = file: ~/Downloads`, `remove alias github` |
+| **System Actions** | `turn on dark mode`, `lock my screen`, `put mac to sleep`, `edit mofi config`, `reload apps`, `quit mofi` |
+| **Web Search & Translate** | `how to center a div`, `github tauri v2`, `youtube lofi`, `translate bonjour` |
+| **Shell Commands** | `brew update`, `killall Finder`, `run git status` |
+| **Direct URLs** | `github.com`, `localhost:3000`, `go to docs.rs/tauri` |
 
-### 3. File Browsing & Spotlight Search
-- **Path browsing (`/` or `~`):** type `~/` or `/etc/` to browse directories directly. Directories sort first, hidden files stay tucked away until you type a dot prefix (e.g. `~/.`), and `Tab` autocompletes the selected folder path into the input.
-- **Spotlight file search (`f <query>`):** searches inside your home directory via macOS `mdfind`, filtering out noisy directories (`Library`, `node_modules`, `.git`, `target`, `Caches`).
-- Press `Enter` to open with the default macOS handler, or `Cmd+Enter` / `Option+Enter` to reveal in Finder.
+> Optional shorthand prefixes (`=`, `:`, `>`, `~/`, `/`, `g `, `gh `, `tr `) remain supported seamlessly.
 
-### 4. Web Search, Translations, & Direct URLs
-- **Built-in search prefixes** (`<prefix> <query>`):
-  - `g` — Google
-  - `ddg` — DuckDuckGo
-  - `gh` — GitHub
-  - `yt` — YouTube
-  - `w` — Wikipedia
-  - `tr` — Google Translate (auto-detect → English)
-- **Direct URLs:** type any `https://...`, `http://...`, `localhost:3000`, or bare domain (`github.com/ronakpjain/mofi`, `docs.rs/tauri`) to open it directly.
-- **Fallback search:** when a non-empty query matches no local item, mofi offers a one-press search using `default_search` (defaults to `g`).
+### Application Search & Frecency
+- Scans `/Applications`, `~/Applications`, `/System/Applications`, and `/System/Library/CoreServices` recursively without descending into `.app` bundles or hidden folders.
+- Ranks results using fuzzy subsequence/acronym scoring combined with persistent frecency history (`~/.config/mofi/history.json`).
 
-### 5. Custom Aliases (Arbitrary Actions) & Shell Commands
-- **Add or update directly from mofi:** type `alias <name> = <target>` (or `add alias <name> -> <target>`, `alias <name> to <target>`, or `alias <name> <target>`) and press `Enter`. mofi saves the entry straight into `~/.config/mofi/mofi.toml` (preserving comments and other sections) and reloads immediately.
-- **Supported alias target types:**
-  - `url:` (or bare `https://...`) — open a URL (`alias github = url: https://github.com`)
-  - `app:` — launch an app (`alias editor = app: Visual Studio Code`)
-  - `file:` / `path:` / `dir:` / `open:` — open a file or folder (`alias dl = file: ~/Downloads`; `Cmd+Enter` reveals in Finder)
-  - `sys:` / `system:` — run a built-in system action (`alias night = sys: dark-mode`, `sys: lock`, `sys: sleep`, `sys: config`, `sys: reload`, `sys: quit`)
-  - `copy:` / `clip:` — copy a snippet to the clipboard (`alias email = copy: me@example.com`)
-  - `search:` / `web:` — run a web search (`alias rust = search: gh rust`)
-  - `cmd:` / `sh:` / default — execute any shell command (`Spotify = "spicetify auto"`)
-- **Remove directly from mofi:** type `remove alias <name>` (or `delete alias <name>` / `unalias <name>`) and press `Enter`.
-- **App overrides:** an entry under `[aliases]` whose name matches an installed app (case-insensitive) replaces its launch action without duplicating the entry.
-- **One-off shell commands:** type commands directly (`brew update`, `killall Finder`) or prefix with `>` / `$` / `run` to execute in a detached login shell (`/bin/zsh -lc`).
+### Calculator, Base, & Unit Converter
+Safe, eval-free recursive-descent parser. Press `Enter` to copy the formatted result to your clipboard.
+- **Arithmetic & functions:** `+`, `-`, `*`, `/`, `%`, `^`, implicit multiplication (`2(3+4)`, `2pi`), `sqrt`, `cbrt`, `abs`, `sin`, `cos`, `tan`, `log`, `log2`, `ln`, `round`, `floor`, `ceil`, `min`, `max`, `pow`, `pi`, `e`, `tau`.
+- **Percentages:** `15% of 240`, `100 + 15%`, `200 - 25%`.
+- **Programmer bases:** `0xff`, `0b1010 + 5`, `255 to hex`, `42 to bin`, `511 to oct`, `0xff to dec`.
+- **Units:** temperature (`c`/`f`/`k`), length (`mm`/`cm`/`m`/`km`/`in`/`ft`/`yd`/`mi`), mass (`mg`/`g`/`kg`/`oz`/`lb`), binary data (`b`/`kb`/`mb`/`gb`/`tb`), and time (`ms`/`s`/`min`/`h`/`d`/`wk`).
 
-### 6. Built-in System Actions
-Type `:` to list all system actions (or search them directly by name/keyword):
+### Arbitrary-Action Aliases
+Create, update, or delete aliases straight from the launcher—mofi edits `~/.config/mofi/mofi.toml` in place while preserving your comments and other sections:
 
-| Action | Trigger examples | Behavior |
+| Target scheme | Example | Action |
 | --- | --- | --- |
-| Lock Screen | `:lock` | Sleeps the display immediately (`pmset displaysleepnow`) |
-| Sleep | `:sleep` | Puts the Mac to sleep (`pmset sleepnow`) |
-| Toggle Dark Mode | `:dark`, `:theme` | Toggles macOS Light/Dark appearance |
-| Open Config | `:config`, `:toml` | Creates a starter `~/.config/mofi/mofi.toml` if missing and opens it |
-| Reload Config & Apps | `:reload` | Reloads apps, colors, aliases, searches, and history in place |
-| Quit mofi | `:quit` | Exits the background launcher |
+| `url:` / `link:` (or bare `https://...`) | `alias github = url: https://github.com` | Open URL in default browser |
+| `app:` | `alias editor = app: Visual Studio Code` | Launch app (`open -a` or bundle path) |
+| `file:` / `path:` / `dir:` / `open:` | `alias dl = file: ~/Downloads` | Open path (`⌘↵` reveals in Finder) |
+| `sys:` / `system:` | `alias night = sys: dark-mode` | Run built-in system action |
+| `copy:` / `clip:` | `alias email = copy: me@example.com` | Copy snippet to clipboard |
+| `search:` / `web:` | `alias rust = search: gh rust` | Open configured web search |
+| `cmd:` / `sh:` / default | `alias Spotify = spicetify auto` | Execute detached shell command |
+
+Aliases whose names match an installed app override that app's launch action automatically. Remove any alias with `remove alias <name>` or `unalias <name>`.
+
+### File Browsing & Spotlight Search
+- **Directory browser (`/` or `~`):** directories sort first, dotfiles appear when dot-prefixed (`~/.`), and `Tab` autocompletes folders.
+- **Home file search:** natural phrases like `find resume.pdf` or `f notes` query macOS Spotlight (`mdfind -onlyin ~`) while excluding noisy directories (`Library`, `node_modules`, `.git`, `target`, `Caches`).
 
 ---
 
-## Keyboard Shortcuts & Tray Menu
+## Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Option+R` | Toggle mofi window (configurable via `shortcut`) |
-| `↑` / `↓`, `Tab` / `Shift+Tab`, `Ctrl+N` / `Ctrl+P`, `Ctrl+J` / `Ctrl+K` | Move selection |
-| `Tab` (on a directory in `/` or `~` mode) | Autocomplete folder path |
-| `Enter` | Launch app, open file/URL, run alias/command, or copy calculation |
+| `Option+R` | Toggle mofi on active monitor (configurable) |
+| `↑` / `↓`, `Tab` / `Shift+Tab`, `Ctrl+N` / `Ctrl+P`, `Ctrl+J` / `Ctrl+K` | Navigate results |
+| `Tab` *(on a folder)* | Autocomplete folder path |
+| `Enter` | Launch app, open file/URL, run alias/command, save alias, or copy calculation |
 | `Cmd+Enter` / `Option+Enter` | Reveal app or file in Finder, or copy selected value |
 | `Cmd+C` | Copy selected item value (when no input text is highlighted) |
 | `Ctrl+U` | Clear input |
 | `Escape` | Hide mofi |
 
-Clicking the menu bar tray icon also provides **Show mofi**, **Reload Config**, and **Quit**. Clicking outside the window automatically hides it, and reopening refreshes apps and config.
+Clicking outside mofi hides it automatically; the menu bar tray icon offers **Show mofi**, **Reload Config**, and **Quit**.
+
+---
+
+## Installation
+
+### Download Prebuilt Release
+Grab the latest macOS `.dmg` for Apple Silicon (`aarch64`) or Intel (`x86_64`) from the [GitHub Releases](https://github.com/ronakpjain/mofi/releases) page, drag **mofi.app** into `/Applications`, and launch it.
+
+### Build from Source
+
+Prerequisites: **macOS**, [Bun](https://bun.sh/), [Rust](https://www.rust-lang.org/tools/install), and [Tauri CLI v2](https://tauri.app/v2/guides/getting-started/prerequisites/).
+
+```bash
+git clone https://github.com/ronakpjain/mofi.git
+cd mofi
+bun install
+
+# Development mode
+bun run tauri dev
+
+# Production macOS bundle (.app / .dmg)
+bun run tauri build
+```
 
 ---
 
 ## Configuration
 
-Primary configuration lives at `~/.config/mofi/mofi.toml`.
+Primary configuration lives at `~/.config/mofi/mofi.toml` (run `open config` inside mofi to generate a starter file automatically).
 
-- **Partial `[colors]`:** omit any color key to inherit the default Catppuccin Mocha value (see [default_colors.toml](default_colors.toml)).
-- **Legacy fallback:** if `[colors]` is omitted from `mofi.toml`, mofi falls back to `~/.config/mofi/colors.toml`.
-- **Custom `[searches]`:** merge onto the built-in prefixes; use `{query}` as the URL-encoded query placeholder.
-- **Shortcut changes:** changing `shortcut` takes effect the next time mofi starts; invalid shortcuts safely fall back to `Alt+R`.
+- **Partial `[colors]`** overrides merge cleanly onto the default Catppuccin Mocha palette ([default_colors.toml](default_colors.toml)); legacy `~/.config/mofi/colors.toml` is still respected as a fallback.
+- **Built-in `[searches]`** include `g` (Google), `ddg` (DuckDuckGo), `gh` (GitHub), `yt` (YouTube), `w` (Wikipedia), and `tr` (Google Translate), and can be extended or overridden with `{query}` templates.
 
 ```toml
 # Global toggle shortcut (default: "Alt+R")
 shortcut = "Alt+R"
 
-# Fallback search engine key when nothing matches locally (default: "g")
+# Fallback search engine key (default: "g")
 default_search = "g"
 
 [colors]
@@ -143,52 +183,7 @@ mdn = "https://developer.mozilla.org/en-US/search?q={query}"
 ### Data Files
 - `~/.config/mofi/mofi.toml` — primary user configuration
 - `~/.config/mofi/colors.toml` — optional legacy color-only fallback
-- `~/.config/mofi/history.json` — launch count and timestamps for frecency ranking
-
----
-
-## Development & Building
-
-### Prerequisites
-- [Bun](https://bun.sh/) (package manager, frontend test runner, and build tool)
-- [Rust](https://www.rust-lang.org/tools/install) (stable toolchain)
-- [Tauri CLI v2](https://tauri.app/v2/guides/getting-started/prerequisites/)
-
-### Commands
-
-```bash
-# Install frontend dependencies
-git clone https://github.com/ronakpjain/mofi.git
-cd mofi
-bun install
-
-# Run full desktop app in development mode
-bun run tauri dev
-
-# Run frontend-only dev server
-bun run dev
-
-# Build production macOS bundle (.app / .dmg)
-bun run tauri build
-```
-
-### Testing & Linting
-
-```bash
-# Retrain the intent classifier model weights (optional)
-bun scripts/train_intent_classifier.ts
-
-# Frontend unit tests, type-checking, and production bundle
-bun test
-bun run check
-bun run build
-
-# Rust formatting, clippy lints, and unit tests
-cd src-tauri
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-```
+- `~/.config/mofi/history.json` — launch frequency and recency timestamps
 
 ---
 
@@ -196,33 +191,50 @@ cargo test --locked
 
 ```text
 scripts/
-└── train_intent_classifier.ts # Offline softmax trainer + 5-fold CV for intent model
+└── train_intent_classifier.ts  # Offline softmax trainer + 5-fold CV for intent model
 
 src/
 ├── routes/
-│   ├── +page.svelte           # Main launcher UI, intent ranking, and keyboard handling
-│   └── global.css             # Hack Nerd Font @font-face and themed window border
+│   ├── +page.svelte            # Main launcher UI, intent ranking, keyboard handling
+│   └── global.css              # Hack Nerd Font @font-face and sculpted themed frame
 └── lib/
     ├── intent/
-    │   ├── features.ts        # Shared n-gram, structural, and context feature extractor
-    │   ├── model.ts           # Trained pruned logistic regression weights
-    │   └── classifier.ts      # Softmax inference + natural-language argument extractors
-    ├── alias.ts               # Inline alias add/update/remove query parser
-    ├── search.ts              # Fuzzy subsequence matcher, frecency boost, highlight spans
-    ├── calculator.ts          # Eval-free math, percentage, base, and unit converter
-    ├── queries.ts             # Shell command, direct URL, and web search prefix parsers
-    ├── system.ts              # Built-in macOS system action definitions
-    └── types.ts               # Shared frontend/backend TypeScript interfaces
+    │   ├── features.ts         # Shared n-gram, structural, and context feature extractor
+    │   ├── model.ts            # Trained pruned logistic regression weights
+    │   └── classifier.ts       # Softmax inference + natural-language argument extractors
+    ├── alias.ts                # Inline alias add/remove parser & arbitrary target router
+    ├── calculator.ts           # Eval-free math, percentage, base, and unit converter
+    ├── icons.ts                # Minimal theme-aware monochrome SVG icons
+    ├── queries.ts              # Shell command, direct URL, and web search prefix parsers
+    ├── search.ts               # Fuzzy subsequence matcher, frecency boost, highlight spans
+    ├── system.ts               # Built-in macOS system action definitions
+    └── types.ts                # Shared frontend/backend TypeScript interfaces
 
 src-tauri/src/
-├── main.rs                # Binary entrypoint
-├── lib.rs                 # Config loading, app discovery, window/tray/shortcut, Tauri commands
-├── config_edit.rs         # Format-preserving [aliases] edits to ~/.config/mofi/mofi.toml
-├── history.rs             # Persistent frecency storage (~/.config/mofi/history.json)
-├── files.rs               # Path browsing, Spotlight (mdfind) search, and Finder open/reveal
-└── system.rs              # macOS system action executors and starter config generator
+├── main.rs                     # Binary entrypoint
+├── lib.rs                      # Config, app discovery, window/tray/shortcut, Tauri commands
+├── config_edit.rs              # Format-preserving [aliases] edits to ~/.config/mofi/mofi.toml
+├── files.rs                    # Path browsing, Spotlight (mdfind) search, Finder open/reveal
+├── history.rs                  # Persistent frecency storage (~/.config/mofi/history.json)
+└── system.rs                   # macOS system action executors and starter config generator
 ```
+
+## Development & Contributing
+
+```bash
+bun run test          # Frontend unit tests (39 tests)
+bun run check         # Svelte & TypeScript checks
+bun run build         # Production frontend bundle
+bun run train         # Retrain intent classifier model weights
+
+cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked   # Rust unit tests (24 tests)
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## License
 
-MIT
+Released under the [MIT License](LICENSE).
