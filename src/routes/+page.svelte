@@ -5,18 +5,21 @@
     import { onMount } from "svelte";
     import { evaluateQuery } from "$lib/calculator";
     import {
-        buildSearchUrl,
-        parseDirectUrl,
-        parseShellQuery,
-        parseWebSearch,
-    } from "$lib/queries";
+        classifyIntent,
+        extractAppQuery,
+        extractFileIntent,
+        extractSearchIntent,
+        extractShellCommand,
+        extractUrlTarget,
+        rankSystemActions,
+    } from "$lib/intent/classifier";
+    import type { Intent } from "$lib/intent/features";
     import {
         frecencyBoost,
         fuzzyMatch,
         highlightSegments,
         type LaunchHistory,
     } from "$lib/search";
-    import { SYSTEM_ACTIONS } from "$lib/system";
     import type {
         AppInfo,
         FileEntry,
@@ -27,6 +30,16 @@
 
     /** Number of bordered result pills visible inside the fixed 600x300 window. */
     const VISIBLE_COUNT = 5;
+
+    const MODE_LABELS: Record<Intent, string> = {
+        app: "app",
+        calc: "calc",
+        system: "sys",
+        file: "file",
+        search: "search",
+        shell: "cmd",
+        url: "url",
+    };
 
     let appName: string = $state("");
     let apps: AppInfo[] = $state([]);
@@ -41,6 +54,7 @@
     /** Monotonic counter used to discard out-of-order async file lookup responses. */
     let fileRequestSeq = 0;
     let fileSearchTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastFileKey = "";
 
     /** Loads apps, resolved config/theme colors, and frecency history in parallel. */
     async function refreshData(): Promise<void> {
@@ -68,6 +82,7 @@
         void listen("mofi://shown", async () => {
             appName = "";
             fileResults = [];
+            lastFileKey = "";
             selectedIndex = 0;
             inputEl?.focus();
             await refreshData();
@@ -91,24 +106,41 @@
         };
     });
 
-    function isPathQuery(query: string): boolean {
-        return query.startsWith("/") || query.startsWith("~");
-    }
+    /** Computes live context features and runs the trained intent classifier. */
+    function analyzeQuery(rawQuery: string) {
+        const trimmed = rawQuery.trim();
+        const calc = evaluateQuery(trimmed);
+        const urlTarget = extractUrlTarget(trimmed);
+        const appQuery = extractAppQuery(trimmed);
 
-    function parseFileSearchQuery(query: string): string | null {
-        const leadingTrimmed = query.trimStart();
-        if (
-            leadingTrimmed.length >= 2 &&
-            (leadingTrimmed.startsWith("f ") || leadingTrimmed.startsWith("F "))
-        ) {
-            return leadingTrimmed.slice(2).trim();
+        let bestAppScore = 0;
+        if (appQuery) {
+            for (const app of apps) {
+                const m = fuzzyMatch(appQuery, app.name);
+                if (m && m.score > bestAppScore) bestAppScore = m.score;
+            }
+            for (const aliasName of Object.keys(aliases)) {
+                const m = fuzzyMatch(appQuery, aliasName);
+                if (m && m.score > bestAppScore) bestAppScore = m.score;
+            }
         }
-        return null;
+
+        const sysMatches = trimmed ? rankSystemActions(trimmed) : [];
+        const prediction = trimmed
+            ? classifyIntent(rawQuery, {
+                  calcValid: calc !== null,
+                  directUrl: urlTarget !== null,
+                  appMatchScore: bestAppScore,
+                  sysMatchScore: sysMatches[0]?.score ?? 0,
+              })
+            : null;
+
+        return { trimmed, calc, urlTarget, appQuery, sysMatches, prediction };
     }
 
     /**
-     * Triggers async filesystem lookups when the query enters `/` or `~` path
-     * browsing mode (immediate) or `f <query>` Spotlight search mode (120ms debounce).
+     * Triggers async filesystem browsing or Spotlight search whenever the intent
+     * classifier predicts `file` (or the user types a direct `/` / `~` path).
      */
     function updateFileResults(rawQuery: string): void {
         if (fileSearchTimer) {
@@ -116,425 +148,313 @@
             fileSearchTimer = null;
         }
 
-        const query = rawQuery.trim();
+        const { trimmed, prediction } = analyzeQuery(rawQuery);
+        if (!trimmed || !prediction) {
+            fileResults = [];
+            lastFileKey = "";
+            return;
+        }
+
+        const isDirectPath = trimmed.startsWith("/") || trimmed.startsWith("~");
+        if (!isDirectPath && prediction.intent !== "file") {
+            fileResults = [];
+            lastFileKey = "";
+            return;
+        }
+
+        const target = extractFileIntent(rawQuery);
+        if (!target) {
+            fileResults = [];
+            lastFileKey = "";
+            return;
+        }
+
+        const key = `${target.mode}:${target.mode === "path" ? target.path : target.query}`;
+        if (key === lastFileKey) return;
+        lastFileKey = key;
+
         const seq = ++fileRequestSeq;
-
-        if (isPathQuery(query)) {
-            void invoke<FileEntry[]>("browse_path", { query }).then(
-                (entries) => {
-                    if (seq === fileRequestSeq) {
-                        fileResults = entries;
-                    }
-                },
-            );
+        if (target.mode === "path") {
+            void invoke<FileEntry[]>("browse_path", {
+                query: target.path,
+            }).then((entries) => {
+                if (seq === fileRequestSeq) {
+                    fileResults = entries;
+                }
+            });
             return;
         }
 
-        const fileQuery = parseFileSearchQuery(rawQuery);
-        if (fileQuery !== null) {
-            if (!fileQuery) {
-                fileResults = [];
-                return;
-            }
-            fileSearchTimer = setTimeout(() => {
-                void invoke<FileEntry[]>("search_files", {
-                    query: fileQuery,
-                }).then((entries) => {
-                    if (seq === fileRequestSeq) {
-                        fileResults = entries;
-                    }
-                });
-            }, 120);
+        if (!target.query) {
+            fileResults = [];
             return;
         }
 
-        fileResults = [];
-    }
-
-    function matchSystemAction(
-        query: string,
-        title: string,
-        keywords: string[],
-    ): { score: number; indices: number[] } | null {
-        const titleMatch = fuzzyMatch(query, title);
-        if (titleMatch) return titleMatch;
-
-        let bestKeywordScore = -Infinity;
-        for (const kw of keywords) {
-            const m = fuzzyMatch(query, kw);
-            if (m && m.score > bestKeywordScore) {
-                bestKeywordScore = m.score;
-            }
-        }
-        if (bestKeywordScore > -Infinity) {
-            return { score: bestKeywordScore - 40, indices: [] };
-        }
-        return null;
-    }
-
-    /** Returns a compact badge label reflecting the active command/result mode. */
-    function activeModeBadge(results: LauncherItem[]): string | null {
-        const trimmed = appName.trim();
-        if (!trimmed) return null;
-        if (isPathQuery(trimmed)) return "~ path";
-        if (parseFileSearchQuery(appName) !== null) return "f files";
-        if (trimmed.startsWith(":")) return ": sys";
-        if (parseShellQuery(trimmed) !== null) return "> cmd";
-        if (trimmed.startsWith("=")) return "= calc";
-
-        const top = results[0];
-        if (!top) return null;
-        if (top.kind === "calc") return top.tag ?? "= calc";
-        if (top.kind === "web") return "search";
-        if (top.kind === "url") return "url";
-        if (top.kind === "system") return ": sys";
-        if (top.kind === "alias") return "@ alias";
-        if (top.kind === "app") return "app";
-        return null;
+        fileSearchTimer = setTimeout(() => {
+            void invoke<FileEntry[]>("search_files", {
+                query: target.query,
+            }).then((entries) => {
+                if (seq === fileRequestSeq) {
+                    fileResults = entries;
+                }
+            });
+        }, 120);
     }
 
     /**
-     * Builds the ordered launcher result list for the current query.
+     * Builds the unified, classifier-ranked launcher result list for the current query.
      *
-     * Exclusive prefix modes (`/`, `~`, `f `, `:`, `>`, `$`) return dedicated
-     * lists; all other queries combine inline calculator/URL/web-search matches
-     * above fuzzy-and-frecency-ranked apps, aliases, and system actions.
+     * Instead of requiring separate mode prefixes, the trained intent classifier
+     * scores every intent (`app`, `calc`, `system`, `file`, `search`, `shell`, `url`)
+     * and elevates the winning intent's results to the top while keeping secondary
+     * relevant matches accessible underneath.
      */
-    function buildResults(): LauncherItem[] {
-        const query = appName.trim();
+    function buildResults(): {
+        items: LauncherItem[];
+        badge: string | null;
+    } {
         const nowSecs = Math.floor(Date.now() / 1000);
+        const { trimmed, calc, urlTarget, appQuery, sysMatches, prediction } =
+            analyzeQuery(appName);
 
-        // Path browsing mode (/... or ~/...)
-        if (isPathQuery(query)) {
-            if (fileResults.length === 0) {
-                return [
-                    {
-                        id: "hint:path",
-                        title: "no matching paths",
-                        kind: "hint",
-                        tag: "~ path",
-                        indices: [],
-                        score: 0,
-                    },
-                ];
-            }
-            return fileResults.map((entry) => ({
-                id: `file:${entry.path}`,
-                title: entry.display_path,
-                kind: "file",
-                tag: entry.is_dir ? "~ dir" : "~ file",
-                indices: [],
-                score: 0,
-                filePath: entry.path,
-                displayPath: entry.display_path,
-                isDir: entry.is_dir,
-                copyValue: entry.path,
-            }));
-        }
+        // Empty query: show apps and standalone aliases ranked by frecency
+        if (!trimmed || !prediction) {
+            const installedNames = new Set<string>();
+            const idleItems: LauncherItem[] = [];
 
-        // Spotlight file search mode (f <query>)
-        const fileSearchQuery = parseFileSearchQuery(appName);
-        if (fileSearchQuery !== null) {
-            if (!fileSearchQuery) {
-                return [
-                    {
-                        id: "hint:files",
-                        title: "search files in ~",
-                        kind: "hint",
-                        tag: "f files",
-                        indices: [],
-                        score: 0,
-                    },
-                ];
+            for (const app of apps) {
+                const lower = app.name.toLowerCase();
+                installedNames.add(lower);
+                const key = `app:${lower}`;
+                idleItems.push({
+                    id: key,
+                    title: app.name,
+                    kind: "app",
+                    tag: "app",
+                    indices: [],
+                    score: frecencyBoost(launchHistory[key], nowSecs),
+                    appPath: app.path,
+                    copyValue: app.path,
+                });
             }
-            if (fileResults.length === 0) {
-                return [
-                    {
-                        id: "hint:files-empty",
-                        title: "no files found",
-                        kind: "hint",
-                        tag: "f files",
-                        indices: [],
-                        score: 0,
-                    },
-                ];
-            }
-            return fileResults.map((entry) => ({
-                id: `file:${entry.path}`,
-                title: entry.display_path,
-                kind: "file",
-                tag: entry.is_dir ? "~ dir" : "~ file",
-                indices: [],
-                score: 0,
-                filePath: entry.path,
-                displayPath: entry.display_path,
-                isDir: entry.is_dir,
-                copyValue: entry.path,
-            }));
-        }
 
-        // Explicit system action mode (:...)
-        if (query.startsWith(":")) {
-            const sub = query.slice(1).trim();
-            const sysItems: LauncherItem[] = [];
-            for (const action of SYSTEM_ACTIONS) {
-                const historyKey = `sys:${action.id}`;
-                const boost = frecencyBoost(launchHistory[historyKey], nowSecs);
-                if (!sub) {
-                    sysItems.push({
-                        id: historyKey,
-                        title: action.title,
-                        kind: "system",
-                        tag: ": sys",
-                        indices: [],
-                        score: boost,
-                        systemAction: action.id,
-                    });
-                    continue;
-                }
-                const match = matchSystemAction(
-                    sub,
-                    action.title,
-                    action.keywords,
-                );
-                if (match) {
-                    sysItems.push({
-                        id: historyKey,
-                        title: action.title,
-                        kind: "system",
-                        tag: ": sys",
-                        indices: match.indices,
-                        score: match.score + boost,
-                        systemAction: action.id,
-                    });
-                }
+            for (const [aliasName, command] of Object.entries(aliases)) {
+                const lower = aliasName.toLowerCase();
+                if (installedNames.has(lower)) continue;
+                const key = `alias:${lower}`;
+                idleItems.push({
+                    id: key,
+                    title: aliasName,
+                    kind: "alias",
+                    tag: "alias",
+                    indices: [],
+                    score: frecencyBoost(launchHistory[key], nowSecs),
+                    command,
+                    copyValue: command,
+                });
             }
-            sysItems.sort(
+
+            idleItems.sort(
                 (a, b) =>
                     b.score - a.score ||
                     a.title.toLowerCase().localeCompare(b.title.toLowerCase()),
             );
-            return sysItems;
+
+            return { items: idleItems, badge: null };
         }
 
-        // Explicit shell mode (> cmd or $ cmd)
-        const shellCmd = parseShellQuery(query);
-        if (shellCmd !== null) {
-            if (!shellCmd) {
-                return [
-                    {
-                        id: "hint:shell",
-                        title: "run shell command",
-                        kind: "hint",
-                        tag: "> cmd",
-                        indices: [],
-                        score: 0,
-                    },
-                ];
-            }
-            return [
-                {
-                    id: `shell:${shellCmd}`,
-                    title: shellCmd,
-                    kind: "shell",
-                    tag: "> cmd",
-                    indices: [],
-                    score: 100_000,
-                    command: shellCmd,
-                    copyValue: shellCmd,
-                },
-            ];
-        }
+        const { intent, scores } = prediction;
+        const boostFor = (kind: Intent) =>
+            (intent === kind ? 2000 : 0) + scores[kind] * 900;
 
-        // Explicit calculator prefix with no expression yet
-        if (query === "=") {
-            return [
-                {
-                    id: "hint:calc",
-                    title: "math, base, or unit (72 f to c)",
-                    kind: "hint",
-                    tag: "= calc",
-                    indices: [],
-                    score: 0,
-                },
-            ];
-        }
+        const items: LauncherItem[] = [];
 
-        const topItems: LauncherItem[] = [];
-
-        // Inline calculator / base / unit converter
-        const calc = evaluateQuery(query);
+        // 1. Calculator / unit / base conversion
         if (calc) {
-            topItems.push({
-                id: `calc:${query}`,
+            items.push({
+                id: `calc:${trimmed}`,
                 title: calc.display,
                 kind: "calc",
-                tag: `= ${calc.tag}`,
+                tag: calc.tag,
                 indices: [],
-                score: 100_000,
+                score: 1200 + boostFor("calc"),
                 copyValue: calc.copyValue,
             });
         }
 
-        // Prefix web search / translate (e.g. "g rust", "gh tauri", "tr hello")
-        const webSearch = parseWebSearch(query, searches);
-        if (webSearch) {
-            topItems.push({
-                id: `web:${webSearch.prefix}:${webSearch.query}`,
-                title: webSearch.query,
-                kind: "web",
-                tag: `search:${webSearch.prefix}`,
-                indices: [],
-                score: 95_000,
-                url: webSearch.url,
-                copyValue: webSearch.url,
-            });
-        }
-
-        // Direct URL launcher
-        const directUrl = parseDirectUrl(query);
-        if (directUrl) {
-            topItems.push({
-                id: `url:${directUrl}`,
-                title: directUrl,
+        // 2. Direct or conversational URL
+        if (urlTarget) {
+            items.push({
+                id: `url:${urlTarget}`,
+                title: urlTarget,
                 kind: "url",
                 tag: "url",
                 indices: [],
-                score: 90_000,
-                url: directUrl,
-                copyValue: directUrl,
+                score: 1100 + boostFor("url"),
+                url: urlTarget,
+                copyValue: urlTarget,
             });
         }
 
-        const rankedItems: LauncherItem[] = [];
-        const installedAppNames = new Set<string>();
-
-        for (const app of apps) {
-            const lowerName = app.name.toLowerCase();
-            installedAppNames.add(lowerName);
-            const historyKey = `app:${lowerName}`;
-            const boost = frecencyBoost(launchHistory[historyKey], nowSecs);
-
-            if (!query) {
-                rankedItems.push({
-                    id: historyKey,
-                    title: app.name,
-                    kind: "app",
-                    tag: "app",
+        // 3. Shell command
+        if (intent === "shell" || scores.shell >= 0.4) {
+            const cmd = extractShellCommand(appName);
+            if (cmd) {
+                items.push({
+                    id: `shell:${cmd}`,
+                    title: cmd,
+                    kind: "shell",
+                    tag: "cmd",
                     indices: [],
-                    score: boost,
-                    appPath: app.path,
-                    copyValue: app.path,
-                });
-                continue;
-            }
-
-            const match = fuzzyMatch(query, app.name);
-            if (match) {
-                rankedItems.push({
-                    id: historyKey,
-                    title: app.name,
-                    kind: "app",
-                    tag: "app",
-                    indices: match.indices,
-                    score: match.score + boost,
-                    appPath: app.path,
-                    copyValue: app.path,
+                    score: 1050 + boostFor("shell"),
+                    command: cmd,
+                    copyValue: cmd,
                 });
             }
         }
 
-        // Standalone aliases (aliases that match an installed app override that app on launch)
-        for (const [aliasName, command] of Object.entries(aliases)) {
-            const lowerName = aliasName.toLowerCase();
-            if (installedAppNames.has(lowerName)) continue;
-
-            const historyKey = `alias:${lowerName}`;
-            const boost = frecencyBoost(launchHistory[historyKey], nowSecs);
-
-            if (!query) {
-                rankedItems.push({
-                    id: historyKey,
-                    title: aliasName,
-                    kind: "alias",
-                    tag: "@ alias",
+        // 4. Files & folder browsing
+        const isDirectPath = trimmed.startsWith("/") || trimmed.startsWith("~");
+        if (isDirectPath || intent === "file") {
+            const baseFileScore = 1000 + boostFor("file");
+            fileResults.forEach((entry, idx) => {
+                items.push({
+                    id: `file:${entry.path}`,
+                    title: entry.display_path,
+                    kind: "file",
+                    tag: entry.is_dir ? "dir" : "file",
                     indices: [],
-                    score: boost,
-                    command,
-                    copyValue: command,
+                    score: baseFileScore - idx * 5,
+                    filePath: entry.path,
+                    displayPath: entry.display_path,
+                    isDir: entry.is_dir,
+                    copyValue: entry.path,
                 });
-                continue;
-            }
+            });
+        }
 
-            const match = fuzzyMatch(query, aliasName);
-            if (match) {
-                rankedItems.push({
-                    id: historyKey,
-                    title: aliasName,
-                    kind: "alias",
-                    tag: "@ alias",
+        // 5. Built-in system actions
+        if (intent === "system" || sysMatches.length > 0) {
+            const sysBoost = boostFor("system");
+            for (const match of sysMatches) {
+                const key = `sys:${match.action.id}`;
+                const freq = frecencyBoost(launchHistory[key], nowSecs);
+                items.push({
+                    id: key,
+                    title: match.action.title,
+                    kind: "system",
+                    tag: "sys",
                     indices: match.indices,
-                    score: match.score + boost,
-                    command,
-                    copyValue: command,
+                    score: match.score + freq + sysBoost,
+                    systemAction: match.action.id,
                 });
             }
         }
 
-        // Inline system actions when searching with a non-empty query
-        if (query) {
-            for (const action of SYSTEM_ACTIONS) {
-                const match = matchSystemAction(
-                    query,
-                    action.title,
-                    action.keywords,
-                );
+        // 6. Installed applications & standalone aliases
+        if (!isDirectPath) {
+            const installedNames = new Set<string>();
+            const appBoost = boostFor("app");
+
+            for (const app of apps) {
+                const lower = app.name.toLowerCase();
+                installedNames.add(lower);
+                const match = fuzzyMatch(appQuery, app.name);
                 if (match) {
-                    const historyKey = `sys:${action.id}`;
-                    const boost = frecencyBoost(
-                        launchHistory[historyKey],
-                        nowSecs,
-                    );
-                    rankedItems.push({
-                        id: historyKey,
-                        title: action.title,
-                        kind: "system",
-                        tag: ": sys",
+                    const key = `app:${lower}`;
+                    const freq = frecencyBoost(launchHistory[key], nowSecs);
+                    items.push({
+                        id: key,
+                        title: app.name,
+                        kind: "app",
+                        tag: "app",
                         indices: match.indices,
-                        score: match.score - 80 + boost,
-                        systemAction: action.id,
+                        score: match.score + freq + appBoost,
+                        appPath: app.path,
+                        copyValue: app.path,
+                    });
+                }
+            }
+
+            for (const [aliasName, command] of Object.entries(aliases)) {
+                const lower = aliasName.toLowerCase();
+                if (installedNames.has(lower)) continue;
+                const match = fuzzyMatch(appQuery, aliasName);
+                if (match) {
+                    const key = `alias:${lower}`;
+                    const freq = frecencyBoost(launchHistory[key], nowSecs);
+                    items.push({
+                        id: key,
+                        title: aliasName,
+                        kind: "alias",
+                        tag: "alias",
+                        indices: match.indices,
+                        score: match.score + freq + appBoost,
+                        command,
+                        copyValue: command,
                     });
                 }
             }
         }
 
-        rankedItems.sort(
+        // 7. Web search / translation
+        if (
+            intent === "search" ||
+            scores.search >= 0.3 ||
+            (items.length === 0 && !isDirectPath)
+        ) {
+            const web = extractSearchIntent(trimmed, searches, defaultSearch);
+            if (web) {
+                const tag =
+                    web.engine === defaultSearch
+                        ? "search"
+                        : `search:${web.engine}`;
+                items.push({
+                    id: `web:${web.engine}:${web.query}`,
+                    title: web.query,
+                    kind: "web",
+                    tag,
+                    indices: [],
+                    score: 1050 + boostFor("search"),
+                    url: web.url,
+                    copyValue: web.url,
+                });
+            }
+        }
+
+        items.sort(
             (a, b) =>
                 b.score - a.score ||
                 a.title.toLowerCase().localeCompare(b.title.toLowerCase()),
         );
 
-        const combined = [...topItems, ...rankedItems];
-
-        // Fallback web search when nothing else matched a non-empty query
-        if (combined.length === 0 && query) {
-            const template =
-                searches[defaultSearch] ??
-                "https://www.google.com/search?q={query}";
-            const url = buildSearchUrl(template, query);
-            combined.push({
-                id: `web:fallback:${query}`,
-                title: `Search ${query}`,
-                kind: "web",
-                tag: `search:${defaultSearch}`,
+        // Compact non-executable hint when a bare symbol or empty file lookup has no rows
+        if (items.length === 0) {
+            const hintText =
+                trimmed === "="
+                    ? "math, base, or unit (72 f to c)"
+                    : trimmed === ">" || trimmed === "$"
+                      ? "run shell command"
+                      : isDirectPath
+                        ? "no matching paths"
+                        : "no files found";
+            items.push({
+                id: `hint:${intent}`,
+                title: hintText,
+                kind: "hint",
+                tag: MODE_LABELS[intent],
                 indices: [],
                 score: 0,
-                url,
-                copyValue: url,
             });
         }
 
-        return combined;
+        const top = items[0];
+        const badge =
+            top?.kind === "calc"
+                ? (top.tag ?? "calc")
+                : MODE_LABELS[intent];
+
+        return { items, badge };
     }
 
     /** Returns the centered 5-item sliding viewport around `selectedIndex`. */
@@ -570,6 +490,7 @@
     async function hideWindow(): Promise<void> {
         appName = "";
         fileResults = [];
+        lastFileKey = "";
         selectedIndex = 0;
         await getCurrentWindow().hide();
     }
@@ -621,6 +542,7 @@
                 await refreshData();
                 appName = "";
                 fileResults = [];
+                lastFileKey = "";
                 selectedIndex = 0;
                 return;
             }
@@ -650,6 +572,7 @@
     }
 
     async function copySelected(item: LauncherItem): Promise<void> {
+        if (item.kind === "hint") return;
         const value = item.copyValue ?? item.title;
         if (value) {
             await invoke("copy_to_clipboard", { text: value });
@@ -658,8 +581,8 @@
     }
 
     async function launchSelected(secondary = false): Promise<void> {
-        const full = buildResults();
-        const selected = full[selectedIndex];
+        const { items } = buildResults();
+        const selected = items[selectedIndex];
         if (selected) {
             if (secondary) {
                 await executeSecondaryAction(selected);
@@ -675,7 +598,7 @@
     }
 
     function handleKey(event: KeyboardEvent): void {
-        const results = buildResults();
+        const { items: results } = buildResults();
 
         if (event.metaKey && !event.ctrlKey && !event.altKey) {
             if (event.key.toLowerCase() === "c") {
@@ -716,7 +639,6 @@
                 const selected = results[selectedIndex];
                 if (
                     !event.shiftKey &&
-                    isPathQuery(appName.trim()) &&
                     selected?.kind === "file" &&
                     selected.isDir &&
                     selected.displayPath
@@ -750,8 +672,7 @@
 </script>
 
 {#snippet launcherView()}
-    {@const full = buildResults()}
-    {@const badge = activeModeBadge(full)}
+    {@const { items: full, badge } = buildResults()}
     {@const view = visibleWindow(full)}
     <!-- svelte-ignore a11y_autofocus -->
     <input
@@ -817,7 +738,7 @@
     }
 
     #app_name.has-badge {
-        padding-right: 84px;
+        padding-right: 76px;
     }
 
     #app_name::placeholder {
