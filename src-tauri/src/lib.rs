@@ -64,8 +64,73 @@ impl Default for ColorConfig {
 #[derive(Deserialize, Serialize, Debug, Clone, Default)]
 pub struct MofiConfig {
     pub shortcut: Option<String>,
+    pub default_search: Option<String>,
     pub colors: Option<ColorConfig>,
     pub aliases: Option<HashMap<String, String>>,
+    pub searches: Option<HashMap<String, String>>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct FrontendConfig {
+    pub colors: ColorConfig,
+    pub aliases: HashMap<String, String>,
+    pub searches: HashMap<String, String>,
+    pub default_search: String,
+}
+
+fn default_searches() -> HashMap<String, String> {
+    HashMap::from([
+        (
+            "g".to_string(),
+            "https://www.google.com/search?q={query}".to_string(),
+        ),
+        (
+            "ddg".to_string(),
+            "https://duckduckgo.com/?q={query}".to_string(),
+        ),
+        (
+            "gh".to_string(),
+            "https://github.com/search?q={query}".to_string(),
+        ),
+        (
+            "yt".to_string(),
+            "https://www.youtube.com/results?search_query={query}".to_string(),
+        ),
+        (
+            "w".to_string(),
+            "https://en.wikipedia.org/w/index.php?search={query}".to_string(),
+        ),
+        (
+            "tr".to_string(),
+            "https://translate.google.com/?sl=auto&tl=en&text={query}&op=translate".to_string(),
+        ),
+    ])
+}
+
+fn resolve_frontend_config(config: MofiConfig) -> FrontendConfig {
+    let mut searches = default_searches();
+    if let Some(custom) = config.searches {
+        for (key, value) in custom {
+            if !key.trim().is_empty() && !value.trim().is_empty() {
+                searches.insert(key, value);
+            }
+        }
+    }
+
+    let default_search = config
+        .default_search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && searches.contains_key(*s))
+        .unwrap_or("g")
+        .to_string();
+
+    FrontendConfig {
+        colors: config.colors.unwrap_or_default(),
+        aliases: config.aliases.unwrap_or_default(),
+        searches,
+        default_search,
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -237,6 +302,48 @@ fn load_color_config() -> ColorConfig {
     config.colors.unwrap_or_default()
 }
 
+#[tauri::command]
+fn load_config() -> FrontendConfig {
+    resolve_frontend_config(load_mofi_config())
+}
+
+fn validate_http_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        Ok(trimmed)
+    } else {
+        Err(format!("Refusing to open non-http URL: '{}'", trimmed))
+    }
+}
+
+#[tauri::command]
+fn open_url(url: String) -> Result<String, String> {
+    let valid_url = validate_http_url(&url)?;
+    let status = Command::new("open")
+        .arg(valid_url)
+        .status()
+        .map_err(|e| format!("Failed to open URL: {}", e))?;
+
+    if status.success() {
+        Ok("URL opened successfully".to_string())
+    } else {
+        Err("Failed to open URL: exited with non-zero code".to_string())
+    }
+}
+
+#[tauri::command]
+fn run_shell_command(command: String, history_key: Option<String>) -> Result<String, String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err("Empty shell command".to_string());
+    }
+    let result = run_alias_command(trimmed)?;
+    if let Some(key) = history_key {
+        let _ = history::record_launch(&key);
+    }
+    Ok(result)
+}
+
 fn load_mofi_config() -> MofiConfig {
     match std::env::var("HOME") {
         Ok(home) => load_mofi_config_from(Path::new(&home)),
@@ -266,8 +373,15 @@ fn load_mofi_config_from(home_dir: &Path) -> MofiConfig {
 }
 
 fn run_alias_command(command: &str) -> Result<String, String> {
-    Command::new("sh")
-        .arg("-c")
+    let shell = if Path::new("/bin/zsh").exists() {
+        "/bin/zsh"
+    } else {
+        "sh"
+    };
+    let flag = if shell == "/bin/zsh" { "-lc" } else { "-c" };
+
+    Command::new(shell)
+        .arg(flag)
         .arg(command)
         .spawn()
         .map_err(|e| format!("Failed to run alias command: {}", e))?;
@@ -413,9 +527,12 @@ pub fn run() {
             launch_app,
             list_apps,
             load_color_config,
+            load_config,
             get_launch_history,
             record_launch,
-            copy_to_clipboard
+            copy_to_clipboard,
+            open_url,
+            run_shell_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -624,11 +741,13 @@ selected_text = "#999999"
     fn alias_lookup_is_case_insensitive() {
         let config = MofiConfig {
             shortcut: None,
+            default_search: None,
             colors: None,
             aliases: Some(HashMap::from([(
                 "Spotify".to_string(),
                 "spicetify auto".to_string(),
             )])),
+            searches: None,
         };
 
         assert_eq!(alias_command(&config, "Spotify"), Some("spicetify auto"));
@@ -636,6 +755,49 @@ selected_text = "#999999"
         assert_eq!(alias_command(&config, "SPOTIFY"), Some("spicetify auto"));
         assert_eq!(alias_command(&config, "Music"), None);
         assert_eq!(alias_command(&MofiConfig::default(), "Spotify"), None);
+    }
+
+    #[test]
+    fn resolves_default_and_custom_web_searches() {
+        let home = TempDir::new("searches");
+        write_config_file(
+            home.path(),
+            "mofi.toml",
+            r#"
+default_search = "ddg"
+
+[searches]
+crates = "https://crates.io/search?q={query}"
+g = "https://google.com/search?q={query}"
+"#,
+        );
+
+        let resolved = resolve_frontend_config(load_mofi_config_from(home.path()));
+        assert_eq!(resolved.default_search, "ddg");
+        assert_eq!(
+            resolved.searches.get("crates").map(String::as_str),
+            Some("https://crates.io/search?q={query}")
+        );
+        assert_eq!(
+            resolved.searches.get("g").map(String::as_str),
+            Some("https://google.com/search?q={query}")
+        );
+        assert!(resolved.searches.contains_key("gh"));
+        assert!(resolved.searches.contains_key("tr"));
+    }
+
+    #[test]
+    fn validates_http_urls_only() {
+        assert_eq!(
+            validate_http_url("https://example.com").unwrap(),
+            "https://example.com"
+        );
+        assert_eq!(
+            validate_http_url("http://localhost:3000").unwrap(),
+            "http://localhost:3000"
+        );
+        assert!(validate_http_url("file:///etc/passwd").is_err());
+        assert!(validate_http_url("javascript:alert(1)").is_err());
     }
 
     #[test]

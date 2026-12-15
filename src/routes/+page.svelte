@@ -5,32 +5,44 @@
     import { onMount } from "svelte";
     import { evaluateQuery } from "$lib/calculator";
     import {
+        buildSearchUrl,
+        parseDirectUrl,
+        parseShellQuery,
+        parseWebSearch,
+    } from "$lib/queries";
+    import {
         frecencyBoost,
         fuzzyMatch,
         highlightSegments,
         type LaunchHistory,
     } from "$lib/search";
-    import type { AppInfo, ColorConfig, LauncherItem } from "$lib/types";
+    import type { AppInfo, FrontendConfig, LauncherItem } from "$lib/types";
     import "./global.css";
 
     const VISIBLE_COUNT = 5;
 
     let appName: string = $state("");
     let apps: AppInfo[] = $state([]);
+    let aliases: Record<string, string> = $state({});
+    let searches: Record<string, string> = $state({});
+    let defaultSearch: string = $state("g");
     let launchHistory: LaunchHistory = $state({});
     let selectedIndex: number = $state(0);
     let inputEl: HTMLInputElement | null = $state(null);
 
     async function refreshData(): Promise<void> {
-        const [loadedApps, colors, history] = await Promise.all([
+        const [loadedApps, config, history] = await Promise.all([
             invoke<AppInfo[]>("list_apps"),
-            invoke<ColorConfig>("load_color_config"),
+            invoke<FrontendConfig>("load_config"),
             invoke<LaunchHistory>("get_launch_history"),
         ]);
 
         apps = loadedApps;
+        aliases = config.aliases;
+        searches = config.searches;
+        defaultSearch = config.default_search;
         launchHistory = history;
-        for (const [key, value] of Object.entries(colors)) {
+        for (const [key, value] of Object.entries(config.colors)) {
             document.documentElement.style.setProperty(`--${key}`, value);
         }
     }
@@ -67,11 +79,31 @@
     function buildResults(): LauncherItem[] {
         const query = appName.trim();
         const nowSecs = Math.floor(Date.now() / 1000);
-        const items: LauncherItem[] = [];
 
+        // Explicit shell mode (> cmd or $ cmd)
+        const shellCmd = parseShellQuery(query);
+        if (shellCmd !== null) {
+            if (!shellCmd) return [];
+            return [
+                {
+                    id: `shell:${shellCmd}`,
+                    title: shellCmd,
+                    kind: "shell",
+                    tag: "cmd",
+                    indices: [],
+                    score: 100_000,
+                    command: shellCmd,
+                    copyValue: shellCmd,
+                },
+            ];
+        }
+
+        const topItems: LauncherItem[] = [];
+
+        // Inline calculator / base / unit converter
         const calc = evaluateQuery(query);
         if (calc) {
-            items.push({
+            topItems.push({
                 id: `calc:${query}`,
                 title: calc.display,
                 kind: "calc",
@@ -82,13 +114,47 @@
             });
         }
 
-        const appItems: LauncherItem[] = [];
+        // Prefix web search / translate (e.g. "g rust", "gh tauri", "tr hello")
+        const webSearch = parseWebSearch(query, searches);
+        if (webSearch) {
+            topItems.push({
+                id: `web:${webSearch.prefix}:${webSearch.query}`,
+                title: `${webSearch.prefix}: ${webSearch.query}`,
+                kind: "web",
+                tag: "web",
+                indices: [],
+                score: 95_000,
+                url: webSearch.url,
+                copyValue: webSearch.url,
+            });
+        }
+
+        // Direct URL launcher
+        const directUrl = parseDirectUrl(query);
+        if (directUrl) {
+            topItems.push({
+                id: `url:${directUrl}`,
+                title: directUrl,
+                kind: "url",
+                tag: "url",
+                indices: [],
+                score: 90_000,
+                url: directUrl,
+                copyValue: directUrl,
+            });
+        }
+
+        const rankedItems: LauncherItem[] = [];
+        const installedAppNames = new Set<string>();
+
         for (const app of apps) {
-            const historyKey = `app:${app.name.toLowerCase()}`;
+            const lowerName = app.name.toLowerCase();
+            installedAppNames.add(lowerName);
+            const historyKey = `app:${lowerName}`;
             const boost = frecencyBoost(launchHistory[historyKey], nowSecs);
 
             if (!query) {
-                appItems.push({
+                rankedItems.push({
                     id: historyKey,
                     title: app.name,
                     kind: "app",
@@ -102,7 +168,7 @@
 
             const match = fuzzyMatch(query, app.name);
             if (match) {
-                appItems.push({
+                rankedItems.push({
                     id: historyKey,
                     title: app.name,
                     kind: "app",
@@ -114,13 +180,70 @@
             }
         }
 
-        appItems.sort(
+        // Standalone aliases (aliases that match an installed app override that app on launch)
+        for (const [aliasName, command] of Object.entries(aliases)) {
+            const lowerName = aliasName.toLowerCase();
+            if (installedAppNames.has(lowerName)) continue;
+
+            const historyKey = `alias:${lowerName}`;
+            const boost = frecencyBoost(launchHistory[historyKey], nowSecs);
+
+            if (!query) {
+                rankedItems.push({
+                    id: historyKey,
+                    title: aliasName,
+                    kind: "alias",
+                    tag: "alias",
+                    indices: [],
+                    score: boost,
+                    command,
+                    copyValue: command,
+                });
+                continue;
+            }
+
+            const match = fuzzyMatch(query, aliasName);
+            if (match) {
+                rankedItems.push({
+                    id: historyKey,
+                    title: aliasName,
+                    kind: "alias",
+                    tag: "alias",
+                    indices: match.indices,
+                    score: match.score + boost,
+                    command,
+                    copyValue: command,
+                });
+            }
+        }
+
+        rankedItems.sort(
             (a, b) =>
                 b.score - a.score ||
                 a.title.toLowerCase().localeCompare(b.title.toLowerCase()),
         );
 
-        return [...items, ...appItems];
+        const combined = [...topItems, ...rankedItems];
+
+        // Fallback web search when nothing else matched a non-empty query
+        if (combined.length === 0 && query) {
+            const template =
+                searches[defaultSearch] ??
+                "https://www.google.com/search?q={query}";
+            const url = buildSearchUrl(template, query);
+            combined.push({
+                id: `web:fallback:${query}`,
+                title: `Search ${query}`,
+                kind: "web",
+                tag: defaultSearch,
+                indices: [],
+                score: 0,
+                url,
+                copyValue: url,
+            });
+        }
+
+        return combined;
     }
 
     function visibleWindow(): { items: LauncherItem[]; offset: number } {
@@ -168,6 +291,21 @@
                 appPath: item.appPath,
                 appName: item.title,
             });
+            await hideWindow();
+            return;
+        }
+
+        if ((item.kind === "alias" || item.kind === "shell") && item.command) {
+            await invoke("run_shell_command", {
+                command: item.command,
+                historyKey: item.kind === "alias" ? item.id : null,
+            });
+            await hideWindow();
+            return;
+        }
+
+        if ((item.kind === "url" || item.kind === "web") && item.url) {
+            await invoke("open_url", { url: item.url });
             await hideWindow();
         }
     }
