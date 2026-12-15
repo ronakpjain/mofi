@@ -130,6 +130,10 @@ jobs:
 
     runs-on: macos-latest
 
+    # Keep in sync with @tauri-apps/cli in bun.lock.
+    env:
+      TAURI_CLI_VERSION: 2.5.0
+
     steps:
       - uses: actions/checkout@v4
 
@@ -145,21 +149,20 @@ jobs:
           shared-key: release-${{ matrix.target }}
           cache-on-failure: true
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.5
-
-      - name: Cache Bun packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: bun-packages-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-packages-${{ runner.os }}-${{ matrix.arch }}-
-
-      - name: Install frontend dependencies
-        run: bun install --frozen-lockfile
+      - name: Install Tauri CLI
+        run: |
+          case "$(uname -m)" in
+            arm64) arch="aarch64" ;;
+            x86_64) arch="x86_64" ;;
+            *) echo "Unsupported host architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/tauri-cli"
+          mkdir -p "$dir"
+          url="https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v${TAURI_CLI_VERSION}/cargo-tauri-${arch}-apple-darwin.zip"
+          curl -fsSL "$url" -o "$dir/tauri-cli.zip"
+          unzip -q -o "$dir/tauri-cli.zip" cargo-tauri -d "$dir"
+          chmod +x "$dir/cargo-tauri"
+          "$dir/cargo-tauri" --version
 
       - name: Download frontend assets
         uses: actions/download-artifact@v4
@@ -172,6 +175,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tauriScript: ${{ runner.temp }}/tauri-cli/cargo-tauri
           args: --target ${{ matrix.target }} --config .github/tauri-release.conf.json
 
       - name: Get commit hash
