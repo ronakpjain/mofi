@@ -3,6 +3,13 @@ export interface AppInfo {
     path: string;
 }
 
+export interface FileEntry {
+    name: string;
+    path: string;
+    display_path: string;
+    is_dir: boolean;
+}
+
 export interface ColorConfig {
     background: string;
     border: string;
@@ -18,7 +25,15 @@ export interface FrontendConfig {
     default_search: string;
 }
 
-export type LauncherItemKind = "app" | "alias" | "calc" | "shell" | "url" | "web";
+export type LauncherItemKind =
+    | "app"
+    | "alias"
+    | "calc"
+    | "shell"
+    | "url"
+    | "web"
+    | "file"
+    | "system";
 
 export interface LauncherItem {
     id: string;
@@ -28,7 +43,11 @@ export interface LauncherItem {
     indices: number[];
     score: number;
     appPath?: string;
+    filePath?: string;
+    displayPath?: string;
+    isDir?: boolean;
     command?: string;
     url?: string;
+    systemAction?: string;
     copyValue?: string;
 }

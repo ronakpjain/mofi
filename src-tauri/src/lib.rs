@@ -1,5 +1,8 @@
+mod files;
 mod history;
+mod system;
 
+use files::FileEntry;
 use history::LaunchHistory;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -344,6 +347,26 @@ fn run_shell_command(command: String, history_key: Option<String>) -> Result<Str
     Ok(result)
 }
 
+#[tauri::command]
+fn browse_path(query: String) -> Vec<FileEntry> {
+    files::list_path_entries(&query, 25)
+}
+
+#[tauri::command]
+fn search_files(query: String) -> Vec<FileEntry> {
+    files::search_files(&query, 20)
+}
+
+#[tauri::command]
+fn open_path(path: String, reveal: bool) -> Result<String, String> {
+    files::open_path(&path, reveal)
+}
+
+#[tauri::command]
+fn run_system_action(action: String, app: tauri::AppHandle) -> Result<String, String> {
+    system::run_system_action(&action, &app)
+}
+
 fn load_mofi_config() -> MofiConfig {
     match std::env::var("HOME") {
         Ok(home) => load_mofi_config_from(Path::new(&home)),
@@ -532,7 +555,11 @@ pub fn run() {
             record_launch,
             copy_to_clipboard,
             open_url,
-            run_shell_command
+            run_shell_command,
+            browse_path,
+            search_files,
+            open_path,
+            run_system_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

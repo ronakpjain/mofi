@@ -16,7 +16,13 @@
         highlightSegments,
         type LaunchHistory,
     } from "$lib/search";
-    import type { AppInfo, FrontendConfig, LauncherItem } from "$lib/types";
+    import { SYSTEM_ACTIONS } from "$lib/system";
+    import type {
+        AppInfo,
+        FileEntry,
+        FrontendConfig,
+        LauncherItem,
+    } from "$lib/types";
     import "./global.css";
 
     const VISIBLE_COUNT = 5;
@@ -27,8 +33,12 @@
     let searches: Record<string, string> = $state({});
     let defaultSearch: string = $state("g");
     let launchHistory: LaunchHistory = $state({});
+    let fileResults: FileEntry[] = $state([]);
     let selectedIndex: number = $state(0);
     let inputEl: HTMLInputElement | null = $state(null);
+
+    let fileRequestSeq = 0;
+    let fileSearchTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function refreshData(): Promise<void> {
         const [loadedApps, config, history] = await Promise.all([
@@ -54,6 +64,7 @@
 
         void listen("mofi://shown", async () => {
             appName = "";
+            fileResults = [];
             selectedIndex = 0;
             inputEl?.focus();
             await refreshData();
@@ -69,6 +80,7 @@
         window.addEventListener("focus", handleWindowFocus);
 
         return () => {
+            if (fileSearchTimer) clearTimeout(fileSearchTimer);
             window.removeEventListener("focus", handleWindowFocus);
             for (const unlisten of unlisteners) {
                 unlisten();
@@ -76,9 +88,156 @@
         };
     });
 
+    function isPathQuery(query: string): boolean {
+        return query.startsWith("/") || query.startsWith("~");
+    }
+
+    function parseFileSearchQuery(query: string): string | null {
+        if (query.length >= 2 && (query.startsWith("f ") || query.startsWith("F "))) {
+            return query.slice(2).trim();
+        }
+        return null;
+    }
+
+    function updateFileResults(rawQuery: string): void {
+        if (fileSearchTimer) {
+            clearTimeout(fileSearchTimer);
+            fileSearchTimer = null;
+        }
+
+        const query = rawQuery.trim();
+        const seq = ++fileRequestSeq;
+
+        if (isPathQuery(query)) {
+            void invoke<FileEntry[]>("browse_path", { query }).then((entries) => {
+                if (seq === fileRequestSeq) {
+                    fileResults = entries;
+                }
+            });
+            return;
+        }
+
+        const fileQuery = parseFileSearchQuery(query);
+        if (fileQuery !== null) {
+            if (!fileQuery) {
+                fileResults = [];
+                return;
+            }
+            fileSearchTimer = setTimeout(() => {
+                void invoke<FileEntry[]>("search_files", {
+                    query: fileQuery,
+                }).then((entries) => {
+                    if (seq === fileRequestSeq) {
+                        fileResults = entries;
+                    }
+                });
+            }, 120);
+            return;
+        }
+
+        fileResults = [];
+    }
+
+    function matchSystemAction(
+        query: string,
+        title: string,
+        keywords: string[],
+    ): { score: number; indices: number[] } | null {
+        const titleMatch = fuzzyMatch(query, title);
+        if (titleMatch) return titleMatch;
+
+        let bestKeywordScore = -Infinity;
+        for (const kw of keywords) {
+            const m = fuzzyMatch(query, kw);
+            if (m && m.score > bestKeywordScore) {
+                bestKeywordScore = m.score;
+            }
+        }
+        if (bestKeywordScore > -Infinity) {
+            return { score: bestKeywordScore - 40, indices: [] };
+        }
+        return null;
+    }
+
     function buildResults(): LauncherItem[] {
         const query = appName.trim();
         const nowSecs = Math.floor(Date.now() / 1000);
+
+        // Path browsing mode (/... or ~/...)
+        if (isPathQuery(query)) {
+            return fileResults.map((entry) => ({
+                id: `file:${entry.path}`,
+                title: entry.display_path,
+                kind: "file",
+                tag: entry.is_dir ? "dir" : "file",
+                indices: [],
+                score: 0,
+                filePath: entry.path,
+                displayPath: entry.display_path,
+                isDir: entry.is_dir,
+                copyValue: entry.path,
+            }));
+        }
+
+        // Spotlight file search mode (f <query>)
+        if (parseFileSearchQuery(query) !== null) {
+            return fileResults.map((entry) => ({
+                id: `file:${entry.path}`,
+                title: entry.display_path,
+                kind: "file",
+                tag: entry.is_dir ? "dir" : "file",
+                indices: [],
+                score: 0,
+                filePath: entry.path,
+                displayPath: entry.display_path,
+                isDir: entry.is_dir,
+                copyValue: entry.path,
+            }));
+        }
+
+        // Explicit system action mode (:...)
+        if (query.startsWith(":")) {
+            const sub = query.slice(1).trim();
+            const sysItems: LauncherItem[] = [];
+            for (const action of SYSTEM_ACTIONS) {
+                const historyKey = `sys:${action.id}`;
+                const boost = frecencyBoost(launchHistory[historyKey], nowSecs);
+                if (!sub) {
+                    sysItems.push({
+                        id: historyKey,
+                        title: action.title,
+                        kind: "system",
+                        tag: "sys",
+                        indices: [],
+                        score: boost,
+                        systemAction: action.id,
+                    });
+                    continue;
+                }
+                const match = matchSystemAction(
+                    sub,
+                    action.title,
+                    action.keywords,
+                );
+                if (match) {
+                    sysItems.push({
+                        id: historyKey,
+                        title: action.title,
+                        kind: "system",
+                        tag: "sys",
+                        indices: match.indices,
+                        score: match.score + boost,
+                        systemAction: action.id,
+                    });
+                }
+            }
+            sysItems.sort(
+                (a, b) =>
+                    b.score - a.score ||
+                    a.title.toLowerCase().localeCompare(b.title.toLowerCase()),
+            );
+            return sysItems;
+        }
 
         // Explicit shell mode (> cmd or $ cmd)
         const shellCmd = parseShellQuery(query);
@@ -217,6 +376,33 @@
             }
         }
 
+        // Inline system actions when searching with a non-empty query
+        if (query) {
+            for (const action of SYSTEM_ACTIONS) {
+                const match = matchSystemAction(
+                    query,
+                    action.title,
+                    action.keywords,
+                );
+                if (match) {
+                    const historyKey = `sys:${action.id}`;
+                    const boost = frecencyBoost(
+                        launchHistory[historyKey],
+                        nowSecs,
+                    );
+                    rankedItems.push({
+                        id: historyKey,
+                        title: action.title,
+                        kind: "system",
+                        tag: "sys",
+                        indices: match.indices,
+                        score: match.score - 80 + boost,
+                        systemAction: action.id,
+                    });
+                }
+            }
+        }
+
         rankedItems.sort(
             (a, b) =>
                 b.score - a.score ||
@@ -275,6 +461,7 @@
 
     async function hideWindow(): Promise<void> {
         appName = "";
+        fileResults = [];
         selectedIndex = 0;
         await getCurrentWindow().hide();
     }
@@ -307,6 +494,26 @@
         if ((item.kind === "url" || item.kind === "web") && item.url) {
             await invoke("open_url", { url: item.url });
             await hideWindow();
+            return;
+        }
+
+        if (item.kind === "file" && item.filePath) {
+            await invoke("open_path", { path: item.filePath, reveal: false });
+            await hideWindow();
+            return;
+        }
+
+        if (item.kind === "system" && item.systemAction) {
+            if (item.systemAction === "reload") {
+                await refreshData();
+                appName = "";
+                fileResults = [];
+                selectedIndex = 0;
+                return;
+            }
+            await invoke("record_launch", { key: item.id });
+            await invoke("run_system_action", { action: item.systemAction });
+            await hideWindow();
         }
     }
 
@@ -320,6 +527,7 @@
 
     function handleInput(): void {
         selectedIndex = 0;
+        updateFileResults(appName);
     }
 
     function handleKey(event: KeyboardEvent): void {
@@ -339,10 +547,24 @@
         }
 
         switch (event.key) {
-            case "Tab":
+            case "Tab": {
                 event.preventDefault();
-                moveSelection(event.shiftKey ? -1 : 1, results.length);
+                const selected = results[selectedIndex];
+                if (
+                    !event.shiftKey &&
+                    isPathQuery(appName.trim()) &&
+                    selected?.kind === "file" &&
+                    selected.isDir &&
+                    selected.displayPath
+                ) {
+                    appName = selected.displayPath;
+                    selectedIndex = 0;
+                    updateFileResults(appName);
+                } else {
+                    moveSelection(event.shiftKey ? -1 : 1, results.length);
+                }
                 break;
+            }
             case "ArrowDown":
                 event.preventDefault();
                 moveSelection(1, results.length);
