@@ -5,15 +5,6 @@
       <stop offset=".62" stop-color="#262538"/>
       <stop offset="1" stop-color="#181825"/>
     </linearGradient>
-    <linearGradient id="rim" x2="0" y2="1">
-      <stop stop-color="#ffe2ac"/>
-      <stop offset=".55" stop-color="#fab387"/>
-      <stop offset="1" stop-color="#ff8875"/>
-    </linearGradient>
-    <linearGradient id="glass" x2=".65" y2="1">
-      <stop stop-color="#64547c"/>
-      <stop offset="1" stop-color="#302942"/>
-    </linearGradient>
     <path id="tileShape" d="M390 100H634Q924 100 924 390V634Q924 924 634 924H390Q100 924 100 634V390Q100 100 390 100Z"/>
     <filter id="blur" x="-20%" y="-20%" width="140%" height="140%">
       <feGaussianBlur stdDeviation="12"/>
@@ -21,10 +12,12 @@
   </defs>
   <use href="#tileShape" y="14" filter="url(#blur)" opacity=".32"/>
   <use href="#tileShape" fill="url(#tile)" stroke="#726882" stroke-width="4"/>
-  <g stroke-linecap="round">
-    <path d="M622 622L755 755" stroke="#fb9475" stroke-width="110"/>
-    <circle cx="466" cy="466" r="220" fill="url(#glass)" stroke="url(#rim)" stroke-width="68"/>
-    <path d="M354 534V405M354 456a56 56 0 0 1 112 0v78M466 456a56 56 0 0 1 112 0v78"
-          fill="none" stroke="#fff1db" stroke-width="54"/>
+  <!-- Hack Nerd Font Regular, outlined and weighted for small icon sizes. -->
+  <g stroke-linejoin="round">
+    <path transform="translate(174 628) scale(.19 -.19)" fill="#fab387" stroke="#fab387" stroke-width="110"
+          d="M88 324 938 641 88 961V1143L1145 725V559L88 141Z"/>
+    <path transform="translate(429 629) scale(.21 -.21)" fill="#f2eefa" stroke="#f2eefa" stroke-width="78"
+          d="M109 1120H260L276 1024Q344 1147 477 1147Q620 1147 676 1006Q744 1147 890 1147Q1026 1147 1080 1045Q1135 940 1135 649V0H967V641Q967 767 960.5 836Q954 905 940 938Q915 993 841 993Q765 993 736 933Q719 898 712 831Q705 764 705 641V0H537V641Q537 762 530 833Q523 904 508 937Q481 993 407 993Q333 993 306 934Q290 900 283 830.5Q276 761 276 641V0H109Z"/>
+    <rect x="712" y="585" width="138" height="52" rx="5" fill="#fab387"/>
   </g>
 </svg>
