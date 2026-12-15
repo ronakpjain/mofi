@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x2=".35" y2="1">
+      <stop stop-color="#48415e"/>
+      <stop offset=".62" stop-color="#262538"/>
+      <stop offset="1" stop-color="#181825"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#ffe2ac"/>
+      <stop offset=".55" stop-color="#fab387"/>
+      <stop offset="1" stop-color="#ff8875"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".65" y2="1">
+      <stop stop-color="#64547c"/>
+      <stop offset="1" stop-color="#302942"/>
+    </linearGradient>
+    <path id="tileShape" d="M390 100H634Q924 100 924 390V634Q924 924 634 924H390Q100 924 100 634V390Q100 100 390 100Z"/>
+    <filter id="blur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+  </defs>
+  <use href="#tileShape" y="14" filter="url(#blur)" opacity=".32"/>
+  <use href="#tileShape" fill="url(#tile)" stroke="#726882" stroke-width="4"/>
+  <g stroke-linecap="round">
+    <path d="M622 622L755 755" stroke="#fb9475" stroke-width="110"/>
+    <circle cx="466" cy="466" r="220" fill="url(#glass)" stroke="url(#rim)" stroke-width="68"/>
+    <path d="M354 534V405M354 456a56 56 0 0 1 112 0v78M466 456a56 56 0 0 1 112 0v78"
+          fill="none" stroke="#fff1db" stroke-width="54"/>
+  </g>
+</svg>
