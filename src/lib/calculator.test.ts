@@ -44,6 +44,17 @@ describe("evaluateQuery", () => {
         expect(evaluateQuery("2 h to s")?.display).toBe("7200 s");
     });
 
+    test("supports natural-language math and unit queries", () => {
+        expect(evaluateQuery("what is 15% of 240?")?.display).toBe("36");
+        expect(evaluateQuery("convert 212 f to c")?.display).toBe("100 °C");
+        expect(evaluateQuery("how many km in 5 miles?")?.display).toBe(
+            "8.04672 km",
+        );
+        expect(evaluateQuery("calculate 12 times 8")?.display).toBe("96");
+        expect(evaluateQuery("what's 100 divided by 4")?.display).toBe("25");
+        expect(evaluateQuery("square root of 81")?.display).toBe("9");
+    });
+
     test("ignores plain app names and invalid expressions", () => {
         expect(evaluateQuery("Spotify")).toBeNull();
         expect(evaluateQuery("1Password")).toBeNull();

@@ -549,6 +549,41 @@ function looksLikeExplicitMath(input: string): boolean {
 }
 
 /**
+ * Strips conversational lead-ins and translates common spoken math words into
+ * arithmetic syntax so natural queries like "convert 72 f to c" or
+ * "what is 12 times 8?" evaluate cleanly without requiring a `=` prefix.
+ */
+function normalizeNaturalMath(raw: string): string {
+    let text = raw.trim().replace(/\?+$/, "").trim();
+
+    // Strip natural-language lead-ins
+    text = text.replace(
+        /^(?:what(?:'s| is)|how much is|calculate|calc|compute|convert|evaluate)\s+/i,
+        "",
+    );
+
+    // Handle "how many <to_unit> in <expr> <from_unit>"
+    const howMany = text.match(
+        /^how many\s+(°?[a-zA-Z]+)\s+(?:are\s+)?in\s+(.+?)\s*(°?[a-zA-Z]+)$/i,
+    );
+    if (howMany) {
+        return `${howMany[2].trim()} ${howMany[3].trim()} to ${howMany[1].trim()}`;
+    }
+
+    // Spoken unary/binary math operators
+    text = text
+        .replace(/\bsquare root of\s+([0-9.]+)/gi, "sqrt($1)")
+        .replace(/\bdivided by\b/gi, "/")
+        .replace(/\bmultiplied by\b/gi, "*")
+        .replace(/\btimes\b/gi, "*")
+        .replace(/\bplus\b/gi, "+")
+        .replace(/\bminus\b/gi, "-")
+        .replace(/\bmod\b/gi, "%");
+
+    return text.trim();
+}
+
+/**
  * Evaluates arithmetic expressions, percentages, base conversions, and unit conversions.
  */
 export function evaluateQuery(raw: string): CalcResult | null {
@@ -556,7 +591,10 @@ export function evaluateQuery(raw: string): CalcResult | null {
     if (!trimmed) return null;
 
     const forced = trimmed.startsWith("=");
-    const expr = forced ? trimmed.slice(1).trim() : trimmed;
+    const stripped = forced ? trimmed.slice(1).trim() : trimmed;
+    if (!stripped) return null;
+
+    const expr = normalizeNaturalMath(stripped);
     if (!expr) return null;
 
     const baseResult = tryBaseConversion(expr);
