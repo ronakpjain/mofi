@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" alt="mofi icon" width="76" height="76" />
+<img src="src-tauri/icons/128x128@2x.png" alt="mofi — a lowercase m inside a peach search lens" width="112" height="112" />
 
 # mofi
 
