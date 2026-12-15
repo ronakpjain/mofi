@@ -24,6 +24,14 @@ jobs:
         with:
           bun-version: 1.4.5
 
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-packages-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-packages-${{ runner.os }}-
+
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
 
@@ -33,9 +41,19 @@ jobs:
       - name: Build frontend
         run: bun run build
 
-  rust:
-    name: Rust
+      - name: Upload frontend assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: build
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  rust-lint:
+    name: Rust lint
     runs-on: macos-latest
+    needs: frontend
     steps:
       - uses: actions/checkout@v4
 
@@ -48,16 +66,14 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: rust-lint
+          cache-on-failure: true
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - name: Download frontend assets
+        uses: actions/download-artifact@v4
         with:
-          bun-version: 1.4.5
-
-      - name: Build frontend assets
-        run: |
-          bun install --frozen-lockfile
-          bun run build
+          name: frontend-dist
+          path: build
 
       - name: Check Rust formatting
         working-directory: src-tauri
@@ -66,6 +82,29 @@ jobs:
       - name: Lint Rust
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
+
+  rust-test:
+    name: Rust test
+    runs-on: macos-latest
+    needs: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: rust-test
+          cache-on-failure: true
+
+      - name: Download frontend assets
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: build
 
       - name: Test Rust
         working-directory: src-tauri
