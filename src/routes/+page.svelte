@@ -9,6 +9,7 @@
         parseAliasTarget,
     } from "$lib/alias";
     import { evaluateQuery } from "$lib/calculator";
+    import { ICON_PATHS, iconForBadge, iconForItem } from "$lib/icons";
     import {
         classifyIntent,
         extractAppQuery,
@@ -823,6 +824,81 @@
         updateFileResults(appName);
     }
 
+    interface KeyHint {
+        key: string;
+        label: string;
+    }
+
+    /** Contextual footer keycap hints tailored to the currently selected item. */
+    function footerHints(item: LauncherItem | undefined): KeyHint[] {
+        if (!item || item.kind === "hint") {
+            return [{ key: "esc", label: "hide" }];
+        }
+        switch (item.kind) {
+            case "calc":
+                return [
+                    { key: "↵", label: "copy" },
+                    { key: "esc", label: "hide" },
+                ];
+            case "alias_save":
+                return [
+                    { key: "↵", label: "save to mofi.toml" },
+                    { key: "esc", label: "hide" },
+                ];
+            case "alias_delete":
+                return [
+                    { key: "↵", label: "remove" },
+                    { key: "esc", label: "hide" },
+                ];
+            case "file":
+                return item.isDir
+                    ? [
+                          { key: "⇥", label: "complete" },
+                          { key: "↵", label: "open" },
+                          { key: "⌘↵", label: "finder" },
+                          { key: "⌘c", label: "path" },
+                      ]
+                    : [
+                          { key: "↵", label: "open" },
+                          { key: "⌘↵", label: "finder" },
+                          { key: "⌘c", label: "path" },
+                      ];
+            case "app":
+                return [
+                    { key: "↵", label: "launch" },
+                    { key: "⌘↵", label: "finder" },
+                    { key: "⌘c", label: "path" },
+                ];
+            case "url":
+            case "web":
+                return [
+                    { key: "↵", label: "open" },
+                    { key: "⌘c", label: "url" },
+                ];
+            case "shell":
+                return [
+                    { key: "↵", label: "run" },
+                    { key: "⌘c", label: "cmd" },
+                ];
+            case "system":
+                return [
+                    { key: "↵", label: "run" },
+                    { key: "esc", label: "hide" },
+                ];
+            case "alias":
+                return item.filePath
+                    ? [
+                          { key: "↵", label: "run" },
+                          { key: "⌘↵", label: "finder" },
+                          { key: "⌘c", label: "copy" },
+                      ]
+                    : [
+                          { key: "↵", label: "run" },
+                          { key: "⌘c", label: "copy" },
+                      ];
+        }
+    }
+
     function handleKey(event: KeyboardEvent): void {
         const { items: results } = buildResults();
 
@@ -900,132 +976,241 @@
 {#snippet launcherView()}
     {@const { items: full, badge } = buildResults()}
     {@const view = visibleWindow(full)}
-    <!-- svelte-ignore a11y_autofocus -->
-    <input
-        bind:this={inputEl}
-        type="text"
-        id="app_name"
-        class:has-badge={badge !== null}
-        bind:value={appName}
-        autofocus
-        autocomplete="off"
-        autocorrect="off"
-        autocapitalize="off"
-        spellcheck={false}
-        oninput={handleInput}
-        onkeydown={handleKey}
-    />
-
-    {#if badge}
-        <span class="mode-badge">{badge}</span>
-    {/if}
-
-    <ul id="app_list">
-        {#each view.items as item, i}
-            <li
-                class:selected={item.kind !== "hint" &&
-                    i + view.offset === selectedIndex}
-                class:hint={item.kind === "hint"}
+    {@const clampedIdx =
+        full.length > 0 ? Math.min(selectedIndex, full.length - 1) : 0}
+    {@const activeItem = full[clampedIdx]}
+    {@const promptIcon = iconForBadge(badge)}
+    <main class="shell">
+        <div class="input-bar">
+            <svg
+                class="icon prompt-icon"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
             >
-                <span class="item-name">
-                    {#each highlightSegments(item.title, item.indices) as seg}
-                        {#if seg.matched}<span class="match">{seg.text}</span
-                            >{:else}{seg.text}{/if}
-                    {/each}
-                </span>
-                {#if item.tag}
-                    <span class="item-tag" data-kind={item.kind}>{item.tag}</span>
-                {/if}
-            </li>
-        {/each}
-    </ul>
+                {@html ICON_PATHS[promptIcon]}
+            </svg>
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+                bind:this={inputEl}
+                type="text"
+                id="app_name"
+                bind:value={appName}
+                autofocus
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck={false}
+                oninput={handleInput}
+                onkeydown={handleKey}
+            />
+            {#if badge}
+                <span class="mode-badge">{badge}</span>
+            {/if}
+        </div>
+
+        <ul id="app_list">
+            {#each view.items as item, i}
+                {@const isSelected =
+                    item.kind !== "hint" && i + view.offset === clampedIdx}
+                {@const rowIcon = iconForItem(item)}
+                <li
+                    class:selected={isSelected}
+                    class:hint={item.kind === "hint"}
+                >
+                    <span class="row-left">
+                        <svg
+                            class="icon row-icon"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.55"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            aria-hidden="true"
+                        >
+                            {@html ICON_PATHS[rowIcon]}
+                        </svg>
+                        <span class="item-name">
+                            {#each highlightSegments(item.title, item.indices) as seg}
+                                {#if seg.matched}<span class="match"
+                                        >{seg.text}</span
+                                    >{:else}{seg.text}{/if}
+                            {/each}
+                        </span>
+                    </span>
+                    {#if item.tag}
+                        <span class="item-tag" data-kind={item.kind}
+                            >{item.tag}</span
+                        >
+                    {/if}
+                </li>
+            {/each}
+        </ul>
+
+        <footer class="status-bar">
+            <span class="status-hints">
+                {#each footerHints(activeItem) as h}
+                    <span class="hint-chip">
+                        <kbd>{h.key}</kbd>
+                        <span>{h.label}</span>
+                    </span>
+                {/each}
+            </span>
+            {#if full.length > 0 && activeItem?.kind !== "hint"}
+                <span class="status-count">{clampedIdx + 1}/{full.length}</span>
+            {/if}
+        </footer>
+    </main>
 {/snippet}
 
 {@render launcherView()}
 
 <style>
-    #app_name {
-        position: absolute;
-        top: 8px;
-        left: 50%;
-        transform: translateX(-50%);
+    .shell {
         box-sizing: border-box;
-        width: 96%;
-        height: 32px;
-        margin-top: 0%;
-        background-color: var(--background);
-        border: 1px solid var(--border);
-        border-radius: 0.5em;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        padding: 11px 12px 8px;
+        gap: 8px;
+    }
+
+    .icon {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        display: block;
+    }
+
+    .input-bar {
+        flex-shrink: 0;
+        height: 38px;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 0 10px 0 11px;
+        border-radius: 8px;
+        border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+        background-color: color-mix(in srgb, var(--background) 82%, black);
+        box-shadow:
+            inset 0 1px 2px color-mix(in srgb, black 28%, transparent),
+            0 0 0 1px color-mix(in srgb, var(--border) 14%, transparent);
+    }
+
+    .prompt-icon {
+        color: var(--border);
+        opacity: 0.85;
+    }
+
+    #app_name {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        padding: 0;
+        margin: 0;
+        border: none;
+        background: transparent;
         color: var(--text);
-        padding: 0 10px;
+        caret-color: var(--border);
         font-family: "Hack", monospace;
+        font-size: 0.96em;
         outline: none;
         box-shadow: none;
     }
 
-    #app_name.has-badge {
-        padding-right: 76px;
-    }
-
-    #app_name::placeholder {
-        color: var(--text);
-        opacity: 0.5;
-    }
-
     .mode-badge {
-        position: absolute;
-        top: 15px;
-        right: 20px;
-        padding: 2px 6px;
-        border: 1px solid var(--border);
-        border-radius: 0.35em;
-        background-color: var(--background);
+        flex-shrink: 0;
+        padding: 2px 7px;
+        border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+        border-radius: 5px;
+        background-color: color-mix(
+            in srgb,
+            var(--border) 15%,
+            var(--background)
+        );
         color: var(--text);
         font-family: "Hack", monospace;
-        font-size: 0.72em;
-        line-height: 1.2;
-        opacity: 0.85;
+        font-size: 0.68em;
+        line-height: 1.25;
+        letter-spacing: 0.04em;
         pointer-events: none;
-        z-index: 20;
     }
 
     #app_list {
-        position: absolute;
-        top: 40px;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 96%;
+        flex: 1;
+        min-height: 0;
         margin: 0;
         padding: 0;
         list-style: none;
-        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
     }
 
     #app_list li {
+        box-sizing: border-box;
+        height: 35px;
         display: flex;
         justify-content: space-between;
         align-items: center;
         gap: 10px;
-        background-color: var(--background);
-        border: 1px solid var(--border);
-        border-radius: 0.5em;
-        margin-top: 0.77em;
-        padding: 8px 10px;
+        padding: 0 9px 0 10px;
+        border-radius: 7px;
+        border: 1px solid color-mix(in srgb, var(--border) 16%, transparent);
+        background-color: color-mix(in srgb, var(--text) 3%, var(--background));
         color: var(--text);
         font-family: "Hack", monospace;
+        font-size: 0.9em;
         transition:
-            background-color 0.2s ease,
-            color 0.2s ease;
-        pointer-events: none; /* disable mouse interaction */
+            background 80ms ease-out,
+            border-color 80ms ease-out,
+            color 80ms ease-out,
+            box-shadow 80ms ease-out;
+        pointer-events: none; /* keyboard-first navigation */
     }
 
     #app_list li.selected {
-        background-color: var(--selected_bg);
+        background: linear-gradient(
+            180deg,
+            color-mix(in srgb, white 12%, var(--selected_bg)) 0%,
+            var(--selected_bg) 55%,
+            color-mix(in srgb, black 6%, var(--selected_bg)) 100%
+        );
+        border-color: color-mix(in srgb, white 18%, var(--selected_bg));
         color: var(--selected_text);
+        box-shadow:
+            0 3px 12px color-mix(in srgb, var(--selected_bg) 32%, transparent),
+            inset 0 1px 0 color-mix(in srgb, white 30%, transparent);
     }
 
     #app_list li.hint {
+        border-style: dashed;
+        border-color: color-mix(in srgb, var(--border) 32%, transparent);
+        background-color: transparent;
+        opacity: 0.68;
+    }
+
+    .row-left {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+        flex: 1;
+    }
+
+    .row-icon {
         opacity: 0.7;
+    }
+
+    #app_list li.selected .row-icon {
+        opacity: 0.92;
     }
 
     .item-name {
@@ -1037,29 +1222,79 @@
 
     .item-tag {
         flex-shrink: 0;
-        padding: 1px 6px;
-        border: 1px solid currentColor;
-        border-radius: 0.35em;
-        font-size: 0.74em;
+        padding: 2px 6px;
+        border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+        border-radius: 4px;
+        background-color: color-mix(in srgb, currentColor 10%, transparent);
+        font-size: 0.68em;
         line-height: 1.2;
-        letter-spacing: 0.02em;
-        opacity: 0.78;
+        letter-spacing: 0.03em;
+        opacity: 0.82;
     }
 
     .item-tag[data-kind="app"] {
-        border-style: dashed;
-        opacity: 0.55;
+        border-color: color-mix(in srgb, currentColor 16%, transparent);
+        background-color: transparent;
+        opacity: 0.5;
     }
 
     .item-tag[data-kind="calc"],
     .item-tag[data-kind="system"],
     .item-tag[data-kind="web"],
-    .item-tag[data-kind="shell"] {
-        opacity: 0.92;
+    .item-tag[data-kind="shell"],
+    .item-tag[data-kind="alias_save"],
+    .item-tag[data-kind="alias_delete"] {
+        opacity: 0.94;
     }
 
     .match {
         text-decoration: underline;
-        text-underline-offset: 2px;
+        text-decoration-thickness: 1.5px;
+        text-underline-offset: 3px;
+    }
+
+    .status-bar {
+        flex-shrink: 0;
+        height: 22px;
+        box-sizing: border-box;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 5px 3px 0;
+        border-top: 1px solid color-mix(in srgb, var(--border) 15%, transparent);
+        font-size: 0.67em;
+        color: var(--text);
+        opacity: 0.58;
+        user-select: none;
+    }
+
+    .status-hints {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    .hint-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .status-bar kbd {
+        font-family: "Hack", monospace;
+        font-size: 0.95em;
+        line-height: 1.1;
+        padding: 1px 4px;
+        border-radius: 3px;
+        border: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
+        background-color: color-mix(in srgb, var(--text) 8%, transparent);
+    }
+
+    .status-count {
+        flex-shrink: 0;
+        font-variant-numeric: tabular-nums;
+        opacity: 0.85;
     }
 </style>

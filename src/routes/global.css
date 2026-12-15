@@ -9,6 +9,8 @@
 
 :root {
   font-family: "Hack", monospace;
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Use the configurable theme background variable with Catppuccin Mocha fallback. */
@@ -18,7 +20,7 @@ html {
   background-color: var(--background, #1e1e2e);
 }
 
-/* Crisp themed border tracing the fixed 600x300 rounded macOS window edge. */
+/* Sculpted themed frame with a soft ambient top glow matching any user theme. */
 body {
   position: relative;
   box-sizing: border-box;
@@ -27,6 +29,15 @@ body {
   margin: 0;
   overflow: hidden;
   background-color: var(--background, #1e1e2e);
+  background-image: radial-gradient(
+    ellipse 85% 48% at 50% -4%,
+    color-mix(in srgb, var(--border, #fab387) 14%, transparent),
+    transparent 72%
+  );
+  color: var(--text, #fab387);
   border: 1.5px solid var(--border, #fab387);
   border-radius: 10px;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--border, #fab387) 35%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, black 30%, transparent);
 }
