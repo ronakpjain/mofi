@@ -1,7 +1,14 @@
+//! Built-in macOS system actions exposed via the `:` command mode and inline search.
+//!
+//! Includes display lock, system sleep, Dark Mode toggling, creating/opening
+//! `~/.config/mofi/mofi.toml`, and cleanly exiting the background agent.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Starter configuration written when the user runs "Open Config" without an
+/// existing `~/.config/mofi/mofi.toml` file.
 const DEFAULT_CONFIG_TEMPLATE: &str = r##"# mofi configuration
 
 # Global toggle shortcut (default: Alt+R)
@@ -24,6 +31,8 @@ selected_text = "#1e1e2e"
 # crates = "https://crates.io/search?q={query}"
 "##;
 
+/// Ensures `<home_dir>/.config/mofi/mofi.toml` exists, creating a commented
+/// default template only when missing so existing user configs are never overwritten.
 pub fn ensure_config_file_in(home_dir: &Path) -> Result<PathBuf, String> {
     let config_dir = home_dir.join(".config/mofi");
     let config_path = config_dir.join("mofi.toml");
@@ -38,6 +47,7 @@ pub fn ensure_config_file_in(home_dir: &Path) -> Result<PathBuf, String> {
     Ok(config_path)
 }
 
+/// Executes a named system action (`lock`, `sleep`, `dark-mode`, `open-config`, or `quit`).
 pub fn run_system_action(action: &str, app: &tauri::AppHandle) -> Result<String, String> {
     match action {
         "lock" => run_command("pmset", &["displaysleepnow"]),

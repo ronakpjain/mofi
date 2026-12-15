@@ -1,3 +1,14 @@
+//! Core backend for **mofi**, a minimal keyboard-first macOS launcher.
+//!
+//! Responsibilities:
+//! - Reading user configuration from `~/.config/mofi/mofi.toml` (with legacy
+//!   `~/.config/mofi/colors.toml` fallback and partial color overrides).
+//! - Discovering `.app` bundles across standard macOS application directories.
+//! - Launching apps, custom aliases, shell commands, URLs, files, and macOS
+//!   system actions while recording frecency history.
+//! - Managing the borderless floating window, macOS menu bar tray icon, and
+//!   configurable global toggle shortcut.
+
 mod files;
 mod history;
 mod system;
@@ -38,16 +49,25 @@ fn default_selected_text() -> String {
     "#1e1e2e".to_string()
 }
 
+/// Theme colors applied as CSS custom properties (`--background`, `--border`, etc.).
+///
+/// Each field defaults to the built-in Catppuccin Mocha palette so partial
+/// `[colors]` sections in `mofi.toml` merge cleanly onto the defaults.
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct ColorConfig {
+    /// Window and unselected pill background hex color.
     #[serde(default = "default_background")]
     pub background: String,
+    /// Border hex color for the search input and result pills.
     #[serde(default = "default_border")]
     pub border: String,
+    /// Foreground text hex color for the search input and unselected pills.
     #[serde(default = "default_text")]
     pub text: String,
+    /// Background hex color for the currently highlighted pill.
     #[serde(default = "default_selected_bg")]
     pub selected_bg: String,
+    /// Foreground text hex color for the currently highlighted pill.
     #[serde(default = "default_selected_text")]
     pub selected_text: String,
 }
@@ -64,23 +84,35 @@ impl Default for ColorConfig {
     }
 }
 
+/// Raw user configuration deserialized from `~/.config/mofi/mofi.toml`.
 #[derive(Deserialize, Serialize, Debug, Clone, Default)]
 pub struct MofiConfig {
+    /// Global shortcut string used to toggle the launcher (defaults to `"Alt+R"`).
     pub shortcut: Option<String>,
+    /// Key in `searches` used for fallback web searches when no local item matches.
     pub default_search: Option<String>,
+    /// Optional color palette overrides.
     pub colors: Option<ColorConfig>,
+    /// Named shell commands that either override matching apps or appear as standalone aliases.
     pub aliases: Option<HashMap<String, String>>,
+    /// Custom web search URL templates containing `{query}` placeholders.
     pub searches: Option<HashMap<String, String>>,
 }
 
+/// Resolved configuration payload sent to the Svelte frontend.
 #[derive(Serialize, Debug, Clone)]
 pub struct FrontendConfig {
+    /// Fully resolved color theme.
     pub colors: ColorConfig,
+    /// Configured aliases map (`name -> shell command`).
     pub aliases: HashMap<String, String>,
+    /// Built-in web search engines merged with user `[searches]` overrides.
     pub searches: HashMap<String, String>,
+    /// Validated fallback search engine prefix key.
     pub default_search: String,
 }
 
+/// Built-in web search and translation templates available out of the box.
 fn default_searches() -> HashMap<String, String> {
     HashMap::from([
         (
@@ -110,6 +142,7 @@ fn default_searches() -> HashMap<String, String> {
     ])
 }
 
+/// Merges user-supplied `MofiConfig` values onto built-in defaults.
 fn resolve_frontend_config(config: MofiConfig) -> FrontendConfig {
     let mut searches = default_searches();
     if let Some(custom) = config.searches {
@@ -136,13 +169,17 @@ fn resolve_frontend_config(config: MofiConfig) -> FrontendConfig {
     }
 }
 
+/// Discovered macOS `.app` bundle metadata sent to the frontend.
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct AppInfo {
+    /// Display name derived from the bundle filename without the `.app` suffix.
     pub name: String,
+    /// Full filesystem path to the `.app` bundle.
     pub path: String,
 }
 
-/// Recursively search for .app bundles in a directory
+/// Recursively discovers `.app` bundles under `dir`, skipping hidden directories
+/// and never descending inside `.app` bundle internals.
 fn find_apps_recursive(dir: &Path, apps: &mut Vec<AppInfo>) -> std::io::Result<()> {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -190,6 +227,8 @@ fn find_apps_recursive(dir: &Path, apps: &mut Vec<AppInfo>) -> std::io::Result<(
     Ok(())
 }
 
+/// Scans all given application directories, deduplicates by bundle path, and
+/// returns apps sorted case-insensitively by display name.
 fn list_apps_in_dirs(app_dirs: &[PathBuf]) -> Vec<AppInfo> {
     let mut apps = Vec::new();
     let mut seen_paths = HashSet::new();
@@ -214,6 +253,8 @@ fn list_apps_in_dirs(app_dirs: &[PathBuf]) -> Vec<AppInfo> {
     apps
 }
 
+/// Tauri command returning installed macOS applications from standard system
+/// and user application directories.
 #[tauri::command]
 fn list_apps() -> Vec<AppInfo> {
     let mut app_dirs = vec![
@@ -229,6 +270,7 @@ fn list_apps() -> Vec<AppInfo> {
     list_apps_in_dirs(&app_dirs)
 }
 
+/// Looks up an alias shell command for `app_name` using case-insensitive matching.
 fn alias_command<'a>(config: &'a MofiConfig, app_name: &str) -> Option<&'a str> {
     config
         .aliases
@@ -238,6 +280,8 @@ fn alias_command<'a>(config: &'a MofiConfig, app_name: &str) -> Option<&'a str> 
         .map(|(_, command)| command.as_str())
 }
 
+/// Launches an installed `.app` bundle (or its configured `[aliases]` override)
+/// and records the launch in frecency history.
 #[tauri::command]
 fn launch_app(app_path: String, app_name: String) -> Result<String, String> {
     let history_key = format!("app:{}", app_name.to_lowercase());
@@ -265,16 +309,19 @@ fn launch_app(app_path: String, app_name: String) -> Result<String, String> {
     }
 }
 
+/// Returns the persisted frecency history map from `~/.config/mofi/history.json`.
 #[tauri::command]
 fn get_launch_history() -> LaunchHistory {
     history::load_history()
 }
 
+/// Records a launch event for a non-app item (such as a system action).
 #[tauri::command]
 fn record_launch(key: String) -> Result<(), String> {
     history::record_launch(&key)
 }
 
+/// Writes UTF-8 text to the macOS pasteboard via `pbcopy`.
 #[tauri::command]
 fn copy_to_clipboard(text: String) -> Result<(), String> {
     let mut child = Command::new("pbcopy")
@@ -299,17 +346,20 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
     }
 }
 
+/// Returns the resolved color theme (retained for backwards compatibility).
 #[tauri::command]
 fn load_color_config() -> ColorConfig {
     let config = load_mofi_config();
     config.colors.unwrap_or_default()
 }
 
+/// Returns the full resolved frontend configuration (colors, aliases, and searches).
 #[tauri::command]
 fn load_config() -> FrontendConfig {
     resolve_frontend_config(load_mofi_config())
 }
 
+/// Ensures only `http://` or `https://` URLs are passed to macOS `open`.
 fn validate_http_url(url: &str) -> Result<&str, String> {
     let trimmed = url.trim();
     if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
@@ -319,6 +369,7 @@ fn validate_http_url(url: &str) -> Result<&str, String> {
     }
 }
 
+/// Opens a validated `http://` or `https://` URL in the user's default browser.
 #[tauri::command]
 fn open_url(url: String) -> Result<String, String> {
     let valid_url = validate_http_url(&url)?;
@@ -334,6 +385,8 @@ fn open_url(url: String) -> Result<String, String> {
     }
 }
 
+/// Executes a user alias or `>` shell command in a detached login shell,
+/// optionally recording the launch under `history_key`.
 #[tauri::command]
 fn run_shell_command(command: String, history_key: Option<String>) -> Result<String, String> {
     let trimmed = command.trim();
@@ -347,26 +400,31 @@ fn run_shell_command(command: String, history_key: Option<String>) -> Result<Str
     Ok(result)
 }
 
+/// Lists directory entries matching a `/` or `~` path query (capped at 25 results).
 #[tauri::command]
 fn browse_path(query: String) -> Vec<FileEntry> {
     files::list_path_entries(&query, 25)
 }
 
+/// Searches files under `$HOME` via macOS Spotlight (`mdfind`, capped at 20 results).
 #[tauri::command]
 fn search_files(query: String) -> Vec<FileEntry> {
     files::search_files(&query, 20)
 }
 
+/// Opens a filesystem path or reveals it in Finder when `reveal` is `true`.
 #[tauri::command]
 fn open_path(path: String, reveal: bool) -> Result<String, String> {
     files::open_path(&path, reveal)
 }
 
+/// Runs a built-in macOS system action (`lock`, `sleep`, `dark-mode`, `open-config`, `quit`).
 #[tauri::command]
 fn run_system_action(action: String, app: tauri::AppHandle) -> Result<String, String> {
     system::run_system_action(&action, &app)
 }
 
+/// Loads `mofi.toml` (with `colors.toml` fallback) from the current `$HOME`.
 fn load_mofi_config() -> MofiConfig {
     match std::env::var("HOME") {
         Ok(home) => load_mofi_config_from(Path::new(&home)),
@@ -374,6 +432,8 @@ fn load_mofi_config() -> MofiConfig {
     }
 }
 
+/// Loads configuration from `<home_dir>/.config/mofi/mofi.toml`, falling back
+/// to legacy `<home_dir>/.config/mofi/colors.toml` if `[colors]` is omitted.
 fn load_mofi_config_from(home_dir: &Path) -> MofiConfig {
     let mut config_path = home_dir.to_path_buf();
     config_path.push(".config/mofi/mofi.toml");
@@ -395,6 +455,8 @@ fn load_mofi_config_from(home_dir: &Path) -> MofiConfig {
     config
 }
 
+/// Spawns a detached shell command using `/bin/zsh -lc` on macOS so user
+/// `PATH` additions (such as Homebrew) are available even when launched as a `.app`.
 fn run_alias_command(command: &str) -> Result<String, String> {
     let shell = if Path::new("/bin/zsh").exists() {
         "/bin/zsh"
@@ -412,6 +474,8 @@ fn run_alias_command(command: &str) -> Result<String, String> {
     Ok("Command executed successfully".to_string())
 }
 
+/// Re-centers, shows, and focuses the launcher window, then notifies the frontend
+/// via `mofi://shown` so it can reset query state and refresh apps/config.
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.center();
@@ -421,6 +485,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Toggles the visibility of the main launcher window.
 fn toggle_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         if window.is_visible().unwrap_or(false) {
@@ -431,6 +496,7 @@ fn toggle_main_window(app: &tauri::AppHandle) {
     }
 }
 
+/// Initializes and runs the Tauri desktop application.
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())

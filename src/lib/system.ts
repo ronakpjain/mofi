@@ -1,9 +1,14 @@
+/** Definition of a built-in macOS system action surfaced via `:` or inline search. */
 export interface SystemActionDef {
+    /** Identifier handled by `run_system_action` on the Rust backend (or `"reload"` in the UI). */
     id: string;
+    /** Human-readable label shown in the launcher list. */
     title: string;
+    /** Additional search terms matched alongside `title`. */
     keywords: string[];
 }
 
+/** Built-in non-destructive system and launcher control actions. */
 export const SYSTEM_ACTIONS: SystemActionDef[] = [
     {
         id: "lock",

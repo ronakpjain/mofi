@@ -1,21 +1,32 @@
+//! Persistent launch history used to compute frecency rankings in the UI.
+//!
+//! Records are stored as a JSON map at `~/.config/mofi/history.json`, keyed by
+//! normalized item identifier (for example `app:spotify`, `alias:dotfiles`, or
+//! `sys:dark-mode`).
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Frequency and recency metadata tracked for a single launcher item.
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct LaunchEntry {
+    /// Total number of times the item has been launched.
     pub count: u32,
+    /// Unix timestamp (seconds since epoch) of the most recent launch.
     pub last_used: u64,
 }
 
+/// Map of item history keys to their recorded launch stats.
 pub type LaunchHistory = HashMap<String, LaunchEntry>;
 
 fn history_file_path(home_dir: &Path) -> PathBuf {
     home_dir.join(".config/mofi/history.json")
 }
 
+/// Returns the current wall-clock time as seconds since the Unix epoch.
 pub fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -23,6 +34,10 @@ pub fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// Loads launch history from `<home_dir>/.config/mofi/history.json`.
+///
+/// Missing or unreadable/corrupt files safely fall back to an empty map so
+/// history issues never prevent the launcher from starting.
 pub fn load_history_from(home_dir: &Path) -> LaunchHistory {
     let path = history_file_path(home_dir);
     fs::read_to_string(path)
@@ -31,6 +46,7 @@ pub fn load_history_from(home_dir: &Path) -> LaunchHistory {
         .unwrap_or_default()
 }
 
+/// Loads launch history for the current `$HOME` directory.
 pub fn load_history() -> LaunchHistory {
     match std::env::var("HOME") {
         Ok(home) => load_history_from(Path::new(&home)),
@@ -38,6 +54,10 @@ pub fn load_history() -> LaunchHistory {
     }
 }
 
+/// Increments the launch count and updates `last_used` for `key` under `home_dir`.
+///
+/// Creates `~/.config/mofi` automatically if it does not yet exist. Blank keys
+/// are ignored as a no-op.
 pub fn record_launch_in(home_dir: &Path, key: &str, now_secs: u64) -> Result<(), String> {
     let normalized = key.trim();
     if normalized.is_empty() {
@@ -67,6 +87,7 @@ pub fn record_launch_in(home_dir: &Path, key: &str, now_secs: u64) -> Result<(),
     Ok(())
 }
 
+/// Records a launch for `key` using the current `$HOME` directory and timestamp.
 pub fn record_launch(key: &str) -> Result<(), String> {
     match std::env::var("HOME") {
         Ok(home) => record_launch_in(Path::new(&home), key, now_unix_secs()),

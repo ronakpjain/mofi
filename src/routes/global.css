@@ -1,3 +1,4 @@
+/* Bundled Hack Nerd Font keeps the monospace terminal aesthetic self-contained. */
 @font-face {
   font-family: "Hack";
   src: url("../static/fonts/HackNerdFont-Regular.woff2") format("woff2");
@@ -10,10 +11,12 @@
   font-family: "Hack", monospace;
 }
 
+/* Use the configurable theme background variable with Catppuccin Mocha fallback. */
 html {
   background-color: var(--background, #1e1e2e);
 }
 
+/* Prevent accidental scrollbars inside the fixed 600x300 borderless window. */
 body {
   margin: 0;
   overflow: hidden;

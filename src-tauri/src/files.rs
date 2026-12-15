@@ -1,16 +1,29 @@
+//! Filesystem browsing, Spotlight (`mdfind`) file search, and macOS `open` helpers.
+//!
+//! Supports two complementary workflows:
+//! - Direct path navigation when queries start with `/` or `~`, with hidden
+//!   dotfile filtering and directory-first sorting.
+//! - Fast home-scoped file search via macOS `mdfind` for `f <query>` lookups.
+
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// A filesystem entry returned to the frontend for path browsing or file search.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
+    /// Final file or directory name (without parent path).
     pub name: String,
+    /// Absolute filesystem path passed to macOS `open` or copied to clipboard.
     pub path: String,
+    /// Compact display path with `$HOME` collapsed to `~` (and trailing `/` for dirs).
     pub display_path: String,
+    /// Whether this entry is a directory.
     pub is_dir: bool,
 }
 
+/// Replaces a leading `home_dir` prefix with `~` for compact display.
 pub fn shorten_home(path: &Path, home_dir: &Path) -> String {
     if let Ok(rel) = path.strip_prefix(home_dir) {
         if rel.as_os_str().is_empty() {
@@ -33,7 +46,11 @@ fn expand_tilde(raw: &str, home_dir: &Path) -> PathBuf {
     }
 }
 
-/// Browse filesystem entries for a query starting with `/` or `~`.
+/// Lists filesystem entries matching a path query starting with `/` or `~`.
+///
+/// Splitting on the last `/` directly (instead of `Path::parent`) preserves
+/// dotfile prefixes like `~/.` that `Path` normalization would otherwise strip.
+/// Hidden files are excluded unless the partial filename starts with `.`.
 pub fn list_path_entries_in(raw_query: &str, home_dir: &Path, limit: usize) -> Vec<FileEntry> {
     let trimmed = raw_query.trim();
     if !(trimmed.starts_with('/') || trimmed.starts_with('~')) {
@@ -110,6 +127,7 @@ pub fn list_path_entries_in(raw_query: &str, home_dir: &Path, limit: usize) -> V
     entries
 }
 
+/// Lists filesystem entries relative to the current `$HOME` directory.
 pub fn list_path_entries(raw_query: &str, limit: usize) -> Vec<FileEntry> {
     let home = std::env::var("HOME")
         .map(PathBuf::from)
@@ -117,6 +135,8 @@ pub fn list_path_entries(raw_query: &str, limit: usize) -> Vec<FileEntry> {
     list_path_entries_in(raw_query, &home, limit)
 }
 
+/// Returns `true` for high-noise system, cache, or build directories that
+/// rarely contain user-intended Spotlight search results.
 fn is_noisy_path(path: &Path) -> bool {
     path.components().any(|component| {
         let s = component.as_os_str().to_string_lossy();
@@ -127,7 +147,11 @@ fn is_noisy_path(path: &Path) -> bool {
     })
 }
 
-/// Spotlight-backed file search scoped to the user's home directory.
+/// Searches the user's home directory using macOS Spotlight (`mdfind -name`).
+///
+/// Results are filtered to exclude noisy directories (`Library`, `node_modules`,
+/// `.git`, `target`, etc.) and ranked by exact match, prefix match, and shorter
+/// path depth before truncating to `limit`.
 pub fn search_files(query: &str, limit: usize) -> Vec<FileEntry> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
@@ -200,6 +224,8 @@ pub fn search_files(query: &str, limit: usize) -> Vec<FileEntry> {
     results
 }
 
+/// Opens a file or directory using macOS `open`, or reveals it in Finder when
+/// `reveal` is `true` (`open -R`).
 pub fn open_path(path: &str, reveal: bool) -> Result<String, String> {
     let target = Path::new(path);
     if !target.exists() {

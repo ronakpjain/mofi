@@ -1,20 +1,29 @@
+/**
+ * Fuzzy subsequence matching, frecency scoring, and match-span highlighting.
+ */
+
+/** Per-item launch statistics mirrored from `~/.config/mofi/history.json`. */
 export interface LaunchEntry {
     count: number;
     last_used: number;
 }
 
+/** Map of normalized launcher item keys to their launch history. */
 export type LaunchHistory = Record<string, LaunchEntry>;
 
+/** Result of a successful fuzzy match containing a ranking score and character offsets. */
 export interface FuzzyMatch {
     score: number;
     indices: number[];
 }
 
+/** A contiguous run of text with a flag indicating whether it matched the query. */
 export interface TextSegment {
     text: string;
     matched: boolean;
 }
 
+/** Returns true when `index` starts a word (after whitespace/punctuation or camelCase shift). */
 function isWordBoundary(text: string, index: number): boolean {
     if (index === 0) return true;
     const prev = text[index - 1];

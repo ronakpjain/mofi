@@ -25,6 +25,7 @@
     } from "$lib/types";
     import "./global.css";
 
+    /** Number of bordered result pills visible inside the fixed 600x300 window. */
     const VISIBLE_COUNT = 5;
 
     let appName: string = $state("");
@@ -37,9 +38,11 @@
     let selectedIndex: number = $state(0);
     let inputEl: HTMLInputElement | null = $state(null);
 
+    /** Monotonic counter used to discard out-of-order async file lookup responses. */
     let fileRequestSeq = 0;
     let fileSearchTimer: ReturnType<typeof setTimeout> | null = null;
 
+    /** Loads apps, resolved config/theme colors, and frecency history in parallel. */
     async function refreshData(): Promise<void> {
         const [loadedApps, config, history] = await Promise.all([
             invoke<AppInfo[]>("list_apps"),
@@ -99,6 +102,10 @@
         return null;
     }
 
+    /**
+     * Triggers async filesystem lookups when the query enters `/` or `~` path
+     * browsing mode (immediate) or `f <query>` Spotlight search mode (120ms debounce).
+     */
     function updateFileResults(rawQuery: string): void {
         if (fileSearchTimer) {
             clearTimeout(fileSearchTimer);
@@ -159,6 +166,13 @@
         return null;
     }
 
+    /**
+     * Builds the ordered launcher result list for the current query.
+     *
+     * Exclusive prefix modes (`/`, `~`, `f `, `:`, `>`, `$`) return dedicated
+     * lists; all other queries combine inline calculator/URL/web-search matches
+     * above fuzzy-and-frecency-ranked apps, aliases, and system actions.
+     */
     function buildResults(): LauncherItem[] {
         const query = appName.trim();
         const nowSecs = Math.floor(Date.now() / 1000);
@@ -432,6 +446,7 @@
         return combined;
     }
 
+    /** Returns the centered 5-item sliding viewport around `selectedIndex`. */
     function visibleWindow(): { items: LauncherItem[]; offset: number } {
         const full = buildResults();
         if (full.length === 0) {
@@ -466,6 +481,7 @@
         await getCurrentWindow().hide();
     }
 
+    /** Executes the primary action for a selected item (`Enter`). */
     async function executeItem(item: LauncherItem): Promise<void> {
         if (item.kind === "calc" && item.copyValue !== undefined) {
             await invoke("copy_to_clipboard", { text: item.copyValue });
@@ -517,6 +533,7 @@
         }
     }
 
+    /** Executes the secondary action (`Cmd+Enter` / `Option+Enter`): reveal in Finder or copy. */
     async function executeSecondaryAction(item: LauncherItem): Promise<void> {
         const targetPath = item.filePath ?? item.appPath;
         if (targetPath) {

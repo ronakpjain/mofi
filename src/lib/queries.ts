@@ -1,9 +1,23 @@
+/**
+ * Query parsers for explicit shell commands, direct URLs/domains, and
+ * prefix-based web search / translation templates.
+ */
+
+/** Parsed result of a prefix web search (e.g. `gh tauri` or `tr bonjour`). */
 export interface WebSearchMatch {
+    /** Matched search engine key from `mofi.toml` or built-in defaults. */
     prefix: string;
+    /** Trimmed search query text after the prefix. */
     query: string;
+    /** Fully expanded and URL-encoded target URL. */
     url: string;
 }
 
+/**
+ * Extracts a shell command when the input starts with `>` or `$`.
+ * Returns `null` when the query is not in shell mode, or `""` when only the
+ * prefix has been typed so far.
+ */
 export function parseShellQuery(raw: string): string | null {
     const trimmed = raw.trim();
     if (trimmed.startsWith(">") || trimmed.startsWith("$")) {
@@ -12,6 +26,10 @@ export function parseShellQuery(raw: string): string | null {
     return null;
 }
 
+/**
+ * Common TLDs accepted for bare-domain URL detection (without requiring `https://`)
+ * while avoiding false positives on filenames like `notes.txt` or `mofi.toml`.
+ */
 const KNOWN_TLDS = new Set([
     "com",
     "org",
@@ -43,6 +61,10 @@ const KNOWN_TLDS = new Set([
     "cc",
 ]);
 
+/**
+ * Recognizes explicit `http(s)://` URLs, `localhost[:port]`, and bare domains
+ * with a known TLD, returning a normalized `http(s)://` URL or `null`.
+ */
 export function parseDirectUrl(raw: string): string | null {
     const trimmed = raw.trim();
     if (!trimmed || /\s/.test(trimmed)) return null;
@@ -70,6 +92,10 @@ export function parseDirectUrl(raw: string): string | null {
     return null;
 }
 
+/**
+ * Substitutes `{query}` in a search URL template with the URL-encoded query,
+ * or appends the encoded query if the template omits `{query}`.
+ */
 export function buildSearchUrl(template: string, query: string): string {
     const encoded = encodeURIComponent(query);
     if (template.includes("{query}")) {
@@ -78,6 +104,10 @@ export function buildSearchUrl(template: string, query: string): string {
     return `${template}${encoded}`;
 }
 
+/**
+ * Matches `<prefix> <query>` against configured search templates using
+ * case-insensitive prefix lookup.
+ */
 export function parseWebSearch(
     raw: string,
     searches: Record<string, string>,

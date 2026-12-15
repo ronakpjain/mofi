@@ -1,6 +1,21 @@
+/**
+ * Safe, eval-free inline calculator, programmer base converter, and unit converter.
+ *
+ * Grammar precedence (lowest to highest):
+ *   addSub (`+`, `-`, plus additive percentages like `100 + 15%`)
+ *     -> mulDiv (`*`, `/`, `%`, and implicit multiplication like `2(3+4)` or `2pi`)
+ *     -> power (`^`, right-associative)
+ *     -> unary (`+`, `-`)
+ *     -> primary (numbers, `0x`/`0b`/`0o` literals, constants, functions, parenthesized exprs)
+ */
+
+/** Evaluated result rendered at the top of the launcher list. */
 export interface CalcResult {
+    /** Formatted output shown in the row (e.g. `100 °C` or `0xff`). */
     display: string;
+    /** Raw value copied to the clipboard on `Enter` / `Cmd+C`. */
     copyValue: string;
+    /** Subtle row tag (`calc`, `base`, or `unit`). */
     tag: string;
 }
 
@@ -137,6 +152,10 @@ function tempLabel(unit: TempUnit): string {
     return "K";
 }
 
+/**
+ * Formats finite floating-point results cleanly while suppressing IEEE-754
+ * representation artifacts such as `0.1 + 0.2 = 0.30000000000000004`.
+ */
 export function formatNumber(value: number): string {
     if (!Number.isFinite(value)) return "";
     if (Object.is(value, -0)) value = 0;
