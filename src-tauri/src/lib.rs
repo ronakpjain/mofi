@@ -111,16 +111,20 @@ fn list_apps() -> Vec<AppInfo> {
     apps
 }
 
+fn alias_command<'a>(config: &'a MofiConfig, app_name: &str) -> Option<&'a str> {
+    config
+        .aliases
+        .as_ref()?
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(app_name))
+        .map(|(_, command)| command.as_str())
+}
+
 #[tauri::command]
 fn launch_app(app_path: String, app_name: String) -> Result<String, String> {
     let config = load_mofi_config();
-    if let Some(aliases) = config.aliases {
-        if let Some((_, command)) = aliases
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(&app_name))
-        {
-            return run_alias_command(command);
-        }
+    if let Some(command) = alias_command(&config, &app_name) {
+        return run_alias_command(command);
     }
 
     if !Path::new(&app_path).exists() {
@@ -146,12 +150,14 @@ fn load_color_config() -> ColorConfig {
 }
 
 fn load_mofi_config() -> MofiConfig {
-    let home_dir = match std::env::var("HOME") {
-        Ok(home) => home,
-        Err(_) => return MofiConfig::default(),
-    };
+    match std::env::var("HOME") {
+        Ok(home) => load_mofi_config_from(Path::new(&home)),
+        Err(_) => MofiConfig::default(),
+    }
+}
 
-    let mut config_path = PathBuf::from(home_dir.clone());
+fn load_mofi_config_from(home_dir: &Path) -> MofiConfig {
+    let mut config_path = home_dir.to_path_buf();
     config_path.push(".config/mofi/mofi.toml");
 
     let mut config = if let Ok(contents) = fs::read_to_string(&config_path) {
@@ -161,7 +167,7 @@ fn load_mofi_config() -> MofiConfig {
     };
 
     if config.colors.is_none() {
-        let mut colors_path = PathBuf::from(home_dir.clone());
+        let mut colors_path = home_dir.to_path_buf();
         colors_path.push(".config/mofi/colors.toml");
         if let Ok(contents) = fs::read_to_string(&colors_path) {
             config.colors = toml::from_str::<ColorConfig>(&contents).ok();
@@ -234,11 +240,10 @@ pub fn run() {
                 .icon(icon)
                 .menu(&menu)
                 .tooltip("mofi")
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "quit" => {
+                .on_menu_event(|app, event| {
+                    if event.id().as_ref() == "quit" {
                         app.exit(0);
                     }
-                    _ => {}
                 })
                 .build(app)?;
             eprintln!("[mofi] Tray icon created");
@@ -269,4 +274,232 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "mofi-test-{}-{}-{}",
+                std::process::id(),
+                name,
+                id
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn write_config_file(home: &Path, file_name: &str, contents: &str) {
+        let config_dir = home.join(".config/mofi");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(config_dir.join(file_name), contents).unwrap();
+    }
+
+    fn create_app_bundle(base: &Path, relative_path: &str) -> PathBuf {
+        let path = base.join(relative_path);
+        fs::create_dir_all(path.join("Contents")).unwrap();
+        path
+    }
+
+    #[test]
+    fn loads_colors_and_aliases_from_mofi_toml() {
+        let home = TempDir::new("config");
+        write_config_file(
+            home.path(),
+            "mofi.toml",
+            r##"
+[colors]
+background = "#000000"
+border = "#111111"
+text = "#222222"
+selected_bg = "#333333"
+selected_text = "#444444"
+
+[aliases]
+Spotify = "spicetify auto"
+"##,
+        );
+
+        let config = load_mofi_config_from(home.path());
+        let colors = config.colors.expect("colors should be parsed");
+
+        assert_eq!(colors.background, "#000000");
+        assert_eq!(colors.border, "#111111");
+        assert_eq!(colors.text, "#222222");
+        assert_eq!(colors.selected_bg, "#333333");
+        assert_eq!(colors.selected_text, "#444444");
+        assert_eq!(
+            config.aliases.unwrap().get("Spotify").map(String::as_str),
+            Some("spicetify auto")
+        );
+    }
+
+    #[test]
+    fn falls_back_to_colors_toml_when_mofi_toml_has_no_colors() {
+        let home = TempDir::new("fallback");
+        write_config_file(
+            home.path(),
+            "mofi.toml",
+            r#"
+[aliases]
+Notes = "open -a Notes"
+"#,
+        );
+        write_config_file(
+            home.path(),
+            "colors.toml",
+            r##"
+background = "#abcdef"
+border = "#123456"
+text = "#fedcba"
+selected_bg = "#654321"
+selected_text = "#abcdef"
+"##,
+        );
+
+        let config = load_mofi_config_from(home.path());
+        let colors = config.colors.expect("legacy colors should load");
+
+        assert_eq!(colors.background, "#abcdef");
+        assert_eq!(colors.selected_text, "#abcdef");
+        assert_eq!(
+            config.aliases.unwrap().get("Notes").map(String::as_str),
+            Some("open -a Notes")
+        );
+    }
+
+    #[test]
+    fn mofi_toml_colors_take_precedence_over_colors_toml() {
+        let home = TempDir::new("precedence");
+        write_config_file(
+            home.path(),
+            "mofi.toml",
+            r##"
+[colors]
+background = "#111111"
+border = "#222222"
+text = "#333333"
+selected_bg = "#444444"
+selected_text = "#555555"
+"##,
+        );
+        write_config_file(
+            home.path(),
+            "colors.toml",
+            r##"
+background = "#999999"
+border = "#999999"
+text = "#999999"
+selected_bg = "#999999"
+selected_text = "#999999"
+"##,
+        );
+
+        let colors = load_mofi_config_from(home.path())
+            .colors
+            .expect("colors should load");
+
+        assert_eq!(colors.background, "#111111");
+        assert_eq!(colors.selected_text, "#555555");
+    }
+
+    #[test]
+    fn invalid_config_falls_back_to_defaults() {
+        let home = TempDir::new("invalid");
+        write_config_file(home.path(), "mofi.toml", "not = [valid toml");
+
+        let config = load_mofi_config_from(home.path());
+        assert!(config.colors.is_none());
+        assert!(config.aliases.is_none());
+
+        let missing_home = home.path().join("missing");
+        let config = load_mofi_config_from(&missing_home);
+        assert!(config.colors.is_none());
+        assert!(config.aliases.is_none());
+    }
+
+    #[test]
+    fn finds_apps_recursively_without_descending_into_bundles_or_hidden_dirs() {
+        let home = TempDir::new("apps");
+        let alpha = create_app_bundle(home.path(), "Alpha.app");
+        create_app_bundle(&alpha, "Contents/Helper.app");
+        let beta = create_app_bundle(home.path(), "Utilities/Beta.app");
+        let gamma = create_app_bundle(home.path(), "Vendor/Sub/Gamma.app");
+        create_app_bundle(home.path(), ".hidden/Secret.app");
+        fs::write(home.path().join("notes.txt"), "not an app").unwrap();
+
+        let mut apps = Vec::new();
+        find_apps_recursive(home.path(), &mut apps).unwrap();
+        apps.sort_by(|a, b| a.name.cmp(&b.name));
+
+        let names: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, vec!["Alpha", "Beta", "Gamma"]);
+
+        let paths: Vec<&str> = apps.iter().map(|app| app.path.as_str()).collect();
+        let expected = vec![
+            alpha.to_string_lossy().to_string(),
+            beta.to_string_lossy().to_string(),
+            gamma.to_string_lossy().to_string(),
+        ];
+        assert_eq!(paths, expected);
+    }
+
+    #[test]
+    fn finds_no_apps_in_missing_directory() {
+        let home = TempDir::new("missing");
+        let mut apps = Vec::new();
+
+        find_apps_recursive(&home.path().join("does-not-exist"), &mut apps).unwrap();
+
+        assert!(apps.is_empty());
+    }
+
+    #[test]
+    fn alias_lookup_is_case_insensitive() {
+        let config = MofiConfig {
+            colors: None,
+            aliases: Some(HashMap::from([(
+                "Spotify".to_string(),
+                "spicetify auto".to_string(),
+            )])),
+        };
+
+        assert_eq!(alias_command(&config, "Spotify"), Some("spicetify auto"));
+        assert_eq!(alias_command(&config, "spotify"), Some("spicetify auto"));
+        assert_eq!(alias_command(&config, "SPOTIFY"), Some("spicetify auto"));
+        assert_eq!(alias_command(&config, "Music"), None);
+        assert_eq!(alias_command(&MofiConfig::default(), "Spotify"), None);
+    }
+
+    #[test]
+    fn default_colors_match_theme() {
+        let colors = ColorConfig::default();
+
+        assert_eq!(colors.background, "#1e1e2e");
+        assert_eq!(colors.border, "#fab387");
+        assert_eq!(colors.text, "#fab387");
+        assert_eq!(colors.selected_bg, "#fab387");
+        assert_eq!(colors.selected_text, "#1e1e2e");
+    }
 }
