@@ -517,11 +517,37 @@
         }
     }
 
-    async function launchSelected(): Promise<void> {
+    async function executeSecondaryAction(item: LauncherItem): Promise<void> {
+        const targetPath = item.filePath ?? item.appPath;
+        if (targetPath) {
+            await invoke("open_path", { path: targetPath, reveal: true });
+            await hideWindow();
+            return;
+        }
+
+        if (item.copyValue) {
+            await invoke("copy_to_clipboard", { text: item.copyValue });
+            await hideWindow();
+        }
+    }
+
+    async function copySelected(item: LauncherItem): Promise<void> {
+        const value = item.copyValue ?? item.title;
+        if (value) {
+            await invoke("copy_to_clipboard", { text: value });
+            await hideWindow();
+        }
+    }
+
+    async function launchSelected(secondary = false): Promise<void> {
         const full = buildResults();
         const selected = full[selectedIndex];
         if (selected) {
-            await executeItem(selected);
+            if (secondary) {
+                await executeSecondaryAction(selected);
+            } else {
+                await executeItem(selected);
+            }
         }
     }
 
@@ -533,6 +559,19 @@
     function handleKey(event: KeyboardEvent): void {
         const results = buildResults();
 
+        if (event.metaKey && !event.ctrlKey && !event.altKey) {
+            if (event.key.toLowerCase() === "c") {
+                const hasSelection =
+                    inputEl !== null &&
+                    inputEl.selectionStart !== inputEl.selectionEnd;
+                if (!hasSelection && results[selectedIndex]) {
+                    event.preventDefault();
+                    void copySelected(results[selectedIndex]);
+                    return;
+                }
+            }
+        }
+
         if (event.ctrlKey && !event.metaKey && !event.altKey) {
             if (event.key === "n" || event.key === "j") {
                 event.preventDefault();
@@ -542,6 +581,13 @@
             if (event.key === "p" || event.key === "k") {
                 event.preventDefault();
                 moveSelection(-1, results.length);
+                return;
+            }
+            if (event.key === "u") {
+                event.preventDefault();
+                appName = "";
+                selectedIndex = 0;
+                updateFileResults("");
                 return;
             }
         }
@@ -575,7 +621,7 @@
                 break;
             case "Enter":
                 event.preventDefault();
-                void launchSelected();
+                void launchSelected(event.metaKey || event.altKey);
                 break;
             case "Escape":
                 event.preventDefault();
