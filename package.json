@@ -1,6 +1,6 @@
 {
   "name": "mofi",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "A minimal, keyboard-first Spotlight replacement for macOS built with Svelte and Tauri",
   "type": "module",
   "scripts": {

@@ -4,6 +4,11 @@ All notable changes to **mofi** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-12-15
+
+### Added
+- Background application directory and config watcher (`src-tauri/src/watcher.rs`) with an in-memory `AppRegistry` cache that automatically detects newly installed, removed, or renamed `.app` bundles (including in `~/Applications` and subfolders) and hot-reloads `~/.config/mofi/mofi.toml` edits in real time.
+
 ## [2.3.0] - 2026-12-15
 
 ### Changed

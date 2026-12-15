@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/ronakpjain/mofi/actions/workflows/ci.yml/badge.svg)](https://github.com/ronakpjain/mofi/actions/workflows/ci.yml)
 [![Release macOS](https://github.com/ronakpjain/mofi/actions/workflows/release-macos.yml/badge.svg)](https://github.com/ronakpjain/mofi/actions/workflows/release-macos.yml)
-[![Version](https://img.shields.io/badge/version-2.3.0-fab387?style=flat&labelColor=1e1e2e)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.4.0-fab387?style=flat&labelColor=1e1e2e)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-macOS%20(arm64%20%7C%20x86__64)-cba6f7?style=flat&labelColor=1e1e2e)](#installation)
 [![License: MIT](https://img.shields.io/badge/license-MIT-a6e3a1?style=flat&labelColor=1e1e2e)](LICENSE)
 
@@ -77,6 +77,7 @@ You do **not** need to memorize separate prefixes to use mofi. A lightweight off
 
 ### Application Search & Frecency
 - Scans `/Applications`, `~/Applications`, `/System/Applications`, and `/System/Library/CoreServices` recursively without descending into `.app` bundles or hidden folders.
+- Automatically watches application directories and `~/.config/mofi/` in the background, caching results and live-reloading whenever apps are installed, removed, or renamed (or when `mofi.toml` is edited).
 - Ranks results using fuzzy subsequence/acronym scoring combined with persistent frecency history (`~/.config/mofi/history.json`).
 
 ### Calculator, Base, & Unit Converter
@@ -216,7 +217,8 @@ src-tauri/src/
 ├── config_edit.rs              # Format-preserving [aliases] edits to ~/.config/mofi/mofi.toml
 ├── files.rs                    # Path browsing, Spotlight (mdfind) search, Finder open/reveal
 ├── history.rs                  # Persistent frecency storage (~/.config/mofi/history.json)
-└── system.rs                   # macOS system action executors and starter config generator
+├── system.rs                   # macOS system action executors and starter config generator
+└── watcher.rs                  # Background directory watcher & cached app registry
 ```
 
 ## Development & Contributing
