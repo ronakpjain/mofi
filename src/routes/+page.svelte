@@ -210,7 +210,7 @@
                 return [
                     {
                         id: "hint:path",
-                        title: "No matching files or folders",
+                        title: "no matching paths",
                         kind: "hint",
                         tag: "~ path",
                         indices: [],
@@ -239,7 +239,7 @@
                 return [
                     {
                         id: "hint:files",
-                        title: "Type a filename to search in ~",
+                        title: "search files in ~",
                         kind: "hint",
                         tag: "f files",
                         indices: [],
@@ -251,7 +251,7 @@
                 return [
                     {
                         id: "hint:files-empty",
-                        title: `No files matching "${fileSearchQuery}"`,
+                        title: "no files found",
                         kind: "hint",
                         tag: "f files",
                         indices: [],
@@ -324,7 +324,7 @@
                 return [
                     {
                         id: "hint:shell",
-                        title: "Type a shell command to run",
+                        title: "run shell command",
                         kind: "hint",
                         tag: "> cmd",
                         indices: [],
@@ -351,7 +351,7 @@
             return [
                 {
                     id: "hint:calc",
-                    title: "Type math, base, or unit conversion (e.g. 72 f to c)",
+                    title: "math, base, or unit (72 f to c)",
                     kind: "hint",
                     tag: "= calc",
                     indices: [],
@@ -383,7 +383,7 @@
                 id: `web:${webSearch.prefix}:${webSearch.query}`,
                 title: webSearch.query,
                 kind: "web",
-                tag: `search · ${webSearch.prefix}`,
+                tag: `search:${webSearch.prefix}`,
                 indices: [],
                 score: 95_000,
                 url: webSearch.url,
@@ -526,7 +526,7 @@
                 id: `web:fallback:${query}`,
                 title: `Search ${query}`,
                 kind: "web",
-                tag: `search · ${defaultSearch}`,
+                tag: `search:${defaultSearch}`,
                 indices: [],
                 score: 0,
                 url,
@@ -758,8 +758,8 @@
         bind:this={inputEl}
         type="text"
         id="app_name"
+        class:has-badge={badge !== null}
         bind:value={appName}
-        placeholder="apps · = calc · ~ path · f files · : sys · > cmd · g search"
         autofocus
         autocomplete="off"
         autocorrect="off"
@@ -802,8 +802,9 @@
         top: 8px;
         left: 50%;
         transform: translateX(-50%);
-        width: 94%;
-        height: 30px;
+        box-sizing: border-box;
+        width: 96%;
+        height: 32px;
         margin-top: 0%;
         background-color: var(--background);
         border: 1px solid var(--border);
@@ -815,16 +816,19 @@
         box-shadow: none;
     }
 
+    #app_name.has-badge {
+        padding-right: 84px;
+    }
+
     #app_name::placeholder {
         color: var(--text);
-        opacity: 0.45;
-        font-size: 0.88em;
+        opacity: 0.5;
     }
 
     .mode-badge {
         position: absolute;
         top: 15px;
-        right: 16px;
+        right: 20px;
         padding: 2px 6px;
         border: 1px solid var(--border);
         border-radius: 0.35em;
@@ -878,6 +882,7 @@
     }
 
     .item-name {
+        min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
