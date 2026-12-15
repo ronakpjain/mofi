@@ -11,5 +11,11 @@
 }
 
 html {
-  background-color: #1e1e2e;
+  background-color: var(--background, #1e1e2e);
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background-color: var(--background, #1e1e2e);
 }

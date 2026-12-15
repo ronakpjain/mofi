@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -7,33 +7,59 @@ use std::process::Command;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::TrayIconBuilder,
-    Manager,
+    Emitter, Manager, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+fn default_background() -> String {
+    "#1e1e2e".to_string()
+}
+
+fn default_border() -> String {
+    "#fab387".to_string()
+}
+
+fn default_text() -> String {
+    "#fab387".to_string()
+}
+
+fn default_selected_bg() -> String {
+    "#fab387".to_string()
+}
+
+fn default_selected_text() -> String {
+    "#1e1e2e".to_string()
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct ColorConfig {
+    #[serde(default = "default_background")]
     pub background: String,
+    #[serde(default = "default_border")]
     pub border: String,
+    #[serde(default = "default_text")]
     pub text: String,
+    #[serde(default = "default_selected_bg")]
     pub selected_bg: String,
+    #[serde(default = "default_selected_text")]
     pub selected_text: String,
 }
 
 impl Default for ColorConfig {
     fn default() -> Self {
         Self {
-            background: "#1e1e2e".to_string(),
-            border: "#fab387".to_string(),
-            text: "#fab387".to_string(),
-            selected_bg: "#fab387".to_string(),
-            selected_text: "#1e1e2e".to_string(),
+            background: default_background(),
+            border: default_border(),
+            text: default_text(),
+            selected_bg: default_selected_bg(),
+            selected_text: default_selected_text(),
         }
     }
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Default)]
 pub struct MofiConfig {
+    pub shortcut: Option<String>,
     pub colors: Option<ColorConfig>,
     pub aliases: Option<HashMap<String, String>>,
 }
@@ -92,23 +118,43 @@ fn find_apps_recursive(dir: &Path, apps: &mut Vec<AppInfo>) -> std::io::Result<(
     Ok(())
 }
 
+fn list_apps_in_dirs(app_dirs: &[PathBuf]) -> Vec<AppInfo> {
+    let mut apps = Vec::new();
+    let mut seen_paths = HashSet::new();
+
+    for dir in app_dirs {
+        let mut found = Vec::new();
+        let _ = find_apps_recursive(dir, &mut found);
+        for app in found {
+            if seen_paths.insert(app.path.clone()) {
+                apps.push(app);
+            }
+        }
+    }
+
+    // Sort case-insensitively by app name for consistent ordering
+    apps.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    apps
+}
+
 #[tauri::command]
 fn list_apps() -> Vec<AppInfo> {
-    let mut apps = Vec::new();
-
-    let app_dirs = vec![
+    let mut app_dirs = vec![
         PathBuf::from("/Applications"),
         PathBuf::from("/System/Applications"),
         PathBuf::from("/System/Library/CoreServices"),
     ];
 
-    for dir in app_dirs {
-        let _ = find_apps_recursive(&dir, &mut apps);
+    if let Ok(home) = std::env::var("HOME") {
+        app_dirs.push(PathBuf::from(home).join("Applications"));
     }
 
-    // Sort by app name for consistent ordering
-    apps.sort_by(|a, b| a.name.cmp(&b.name));
-    apps
+    list_apps_in_dirs(&app_dirs)
 }
 
 fn alias_command<'a>(config: &'a MofiConfig, app_name: &str) -> Option<&'a str> {
@@ -187,6 +233,25 @@ fn run_alias_command(command: &str) -> Result<String, String> {
     Ok("Command executed successfully".to_string())
 }
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.center();
+        let _ = window.show();
+        let _ = window.set_focus();
+        let _ = window.emit("mofi://shown", ());
+    }
+}
+
+fn toggle_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+        } else {
+            show_main_window(app);
+        }
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -217,14 +282,27 @@ pub fn run() {
 
             main_window_builder = main_window_builder.with_webview_configuration(configuration);
 
-            main_window_builder.build()?;
+            let main_window = main_window_builder.build()?;
+            let blur_window = main_window.clone();
+            main_window.on_window_event(move |event| {
+                if let WindowEvent::Focused(false) = event {
+                    let _ = blur_window.hide();
+                }
+            });
 
             // --- macOS Agent App (no dock icon) ---
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             // --- System Tray Setup ---
+            let show_item = MenuItemBuilder::with_id("show", "Show mofi").build(app)?;
+            let reload_item = MenuItemBuilder::with_id("reload", "Reload Config").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
-            let menu = MenuBuilder::new(app).item(&quit_item).build()?;
+            let menu = MenuBuilder::new(app)
+                .item(&show_item)
+                .item(&reload_item)
+                .separator()
+                .item(&quit_item)
+                .build()?;
 
             // Load tray icon from embedded PNG
             let tray_icon_bytes = include_bytes!("../icons/tray-icon.png");
@@ -240,30 +318,52 @@ pub fn run() {
                 .icon(icon)
                 .menu(&menu)
                 .tooltip("mofi")
-                .on_menu_event(|app, event| {
-                    if event.id().as_ref() == "quit" {
-                        app.exit(0);
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => show_main_window(app),
+                    "reload" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.emit("mofi://reload", ());
+                        }
                     }
+                    "quit" => app.exit(0),
+                    _ => {}
                 })
                 .build(app)?;
             eprintln!("[mofi] Tray icon created");
 
-            // --- Global Shortcut: Option+R ---
-            app.global_shortcut()
-                .on_shortcut("Alt+R", |app, _shortcut, event| {
-                    eprintln!("[mofi] Shortcut triggered, state: {:?}", event.state);
+            // --- Global Shortcut (configurable, default Option+R) ---
+            let config = load_mofi_config();
+            let configured_shortcut = config
+                .shortcut
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Alt+R");
+
+            let shortcut_handler =
+                |app: &tauri::AppHandle,
+                 _shortcut: &tauri_plugin_global_shortcut::Shortcut,
+                 event: tauri_plugin_global_shortcut::ShortcutEvent| {
                     if event.state == ShortcutState::Pressed {
-                        if let Some(window) = app.get_webview_window("main") {
-                            if window.is_visible().unwrap_or(false) {
-                                let _ = window.hide();
-                            } else {
-                                let _ = window.show();
-                                let _ = window.set_focus();
-                            }
-                        }
+                        toggle_main_window(app);
                     }
-                })?;
-            eprintln!("[mofi] Global shortcut Alt+R registered");
+                };
+
+            if let Err(err) = app
+                .global_shortcut()
+                .on_shortcut(configured_shortcut, shortcut_handler)
+            {
+                eprintln!(
+                    "[mofi] Failed to register shortcut '{}': {}. Falling back to Alt+R.",
+                    configured_shortcut, err
+                );
+                if configured_shortcut != "Alt+R" {
+                    app.global_shortcut()
+                        .on_shortcut("Alt+R", shortcut_handler)?;
+                }
+            } else {
+                eprintln!("[mofi] Global shortcut {} registered", configured_shortcut);
+            }
 
             Ok(())
         })
@@ -478,6 +578,7 @@ selected_text = "#999999"
     #[test]
     fn alias_lookup_is_case_insensitive() {
         let config = MofiConfig {
+            shortcut: None,
             colors: None,
             aliases: Some(HashMap::from([(
                 "Spotify".to_string(),
@@ -490,6 +591,50 @@ selected_text = "#999999"
         assert_eq!(alias_command(&config, "SPOTIFY"), Some("spicetify auto"));
         assert_eq!(alias_command(&config, "Music"), None);
         assert_eq!(alias_command(&MofiConfig::default(), "Spotify"), None);
+    }
+
+    #[test]
+    fn partial_colors_merge_with_defaults() {
+        let home = TempDir::new("partial-colors");
+        write_config_file(
+            home.path(),
+            "mofi.toml",
+            r##"
+shortcut = "Alt+Space"
+
+[colors]
+background = "#11111b"
+border = "#cba6f7"
+"##,
+        );
+
+        let config = load_mofi_config_from(home.path());
+        assert_eq!(config.shortcut.as_deref(), Some("Alt+Space"));
+
+        let colors = config.colors.expect("partial colors should parse");
+        assert_eq!(colors.background, "#11111b");
+        assert_eq!(colors.border, "#cba6f7");
+        assert_eq!(colors.text, "#fab387");
+        assert_eq!(colors.selected_bg, "#fab387");
+        assert_eq!(colors.selected_text, "#1e1e2e");
+    }
+
+    #[test]
+    fn list_apps_in_dirs_deduplicates_and_sorts_case_insensitively() {
+        let dir1 = TempDir::new("apps-dir1");
+        let dir2 = TempDir::new("apps-dir2");
+        create_app_bundle(dir1.path(), "zed.app");
+        create_app_bundle(dir1.path(), "Alpha.app");
+        create_app_bundle(dir2.path(), "beta.app");
+
+        let apps = list_apps_in_dirs(&[
+            dir1.path().to_path_buf(),
+            dir1.path().to_path_buf(),
+            dir2.path().to_path_buf(),
+        ]);
+
+        let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, vec!["Alpha", "beta", "zed"]);
     }
 
     #[test]

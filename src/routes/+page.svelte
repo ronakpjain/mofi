@@ -1,5 +1,6 @@
 <script lang="ts">
     import { invoke } from "@tauri-apps/api/core";
+    import { listen, type UnlistenFn } from "@tauri-apps/api/event";
     import { getCurrentWindow } from "@tauri-apps/api/window";
     import { onMount } from "svelte";
     import "./global.css";
@@ -9,43 +10,99 @@
         path: string;
     }
 
-    let appName: string = $state("");
-    let apps: AppInfo[] = $state([]);
-    let selectedIndex: number = $state(0);
-
-    let colors: {
+    interface ColorConfig {
         background: string;
         border: string;
         text: string;
         selected_bg: string;
         selected_text: string;
-    };
+    }
 
-    onMount(async () => {
-        apps = await invoke<AppInfo[]>("list_apps");
+    const VISIBLE_COUNT = 5;
 
-        colors = await invoke("load_color_config");
+    let appName: string = $state("");
+    let apps: AppInfo[] = $state([]);
+    let selectedIndex: number = $state(0);
+    let inputEl: HTMLInputElement | null = $state(null);
+
+    async function refreshData(): Promise<void> {
+        const [loadedApps, colors] = await Promise.all([
+            invoke<AppInfo[]>("list_apps"),
+            invoke<ColorConfig>("load_color_config"),
+        ]);
+
+        apps = loadedApps;
         for (const [key, value] of Object.entries(colors)) {
             document.documentElement.style.setProperty(`--${key}`, value);
         }
+    }
+
+    onMount(() => {
+        void refreshData();
+
+        const unlisteners: UnlistenFn[] = [];
+
+        void listen("mofi://shown", async () => {
+            appName = "";
+            selectedIndex = 0;
+            inputEl?.focus();
+            await refreshData();
+        }).then((unlisten) => unlisteners.push(unlisten));
+
+        void listen("mofi://reload", async () => {
+            await refreshData();
+        }).then((unlisten) => unlisteners.push(unlisten));
+
+        const handleWindowFocus = () => {
+            inputEl?.focus();
+        };
+        window.addEventListener("focus", handleWindowFocus);
+
+        return () => {
+            window.removeEventListener("focus", handleWindowFocus);
+            for (const unlisten of unlisteners) {
+                unlisten();
+            }
+        };
     });
 
     function filteredApps(): AppInfo[] {
-        return apps.filter((app) =>
-            app.name.toLowerCase().includes(appName.toLowerCase()),
-        );
+        const query = appName.trim().toLowerCase();
+        if (!query) return apps;
+        return apps.filter((app) => app.name.toLowerCase().includes(query));
     }
 
-    function visibleApps(): AppInfo[] {
-        const visibleCount = 5;
-        const start = Math.max(0, selectedIndex - Math.floor(visibleCount / 2));
-        return filteredApps().slice(start, start + visibleCount);
-    }
-
-    function visibleOffset(): number {
-        const visible = visibleApps();
+    function visibleWindow(): { items: AppInfo[]; offset: number } {
         const full = filteredApps();
-        return full.indexOf(visible[0]);
+        if (full.length === 0) {
+            return { items: [], offset: 0 };
+        }
+
+        const clampedIndex = Math.min(selectedIndex, full.length - 1);
+        const maxStart = Math.max(0, full.length - VISIBLE_COUNT);
+        const start = Math.max(
+            0,
+            Math.min(clampedIndex - Math.floor(VISIBLE_COUNT / 2), maxStart),
+        );
+
+        return {
+            items: full.slice(start, start + VISIBLE_COUNT),
+            offset: start,
+        };
+    }
+
+    function moveSelection(delta: number, count: number): void {
+        if (count <= 0) {
+            selectedIndex = 0;
+            return;
+        }
+        selectedIndex = (selectedIndex + delta + count) % count;
+    }
+
+    async function hideWindow(): Promise<void> {
+        appName = "";
+        selectedIndex = 0;
+        await getCurrentWindow().hide();
     }
 
     async function launchSelected(): Promise<void> {
@@ -56,47 +113,50 @@
                 appPath: selectedApp.path,
                 appName: selectedApp.name,
             });
-            appName = "";
-            selectedIndex = 0;
-            await getCurrentWindow().hide();
+            await hideWindow();
         }
+    }
+
+    function handleInput(): void {
+        selectedIndex = 0;
     }
 
     function handleKey(event: KeyboardEvent): void {
         const results = filteredApps();
 
+        if (event.ctrlKey && !event.metaKey && !event.altKey) {
+            if (event.key === "n" || event.key === "j") {
+                event.preventDefault();
+                moveSelection(1, results.length);
+                return;
+            }
+            if (event.key === "p" || event.key === "k") {
+                event.preventDefault();
+                moveSelection(-1, results.length);
+                return;
+            }
+        }
+
         switch (event.key) {
             case "Tab":
                 event.preventDefault();
-                if (event.shiftKey) {
-                    selectedIndex =
-                        (selectedIndex - 1 + results.length) % results.length;
-                } else {
-                    selectedIndex = (selectedIndex + 1) % results.length;
-                }
+                moveSelection(event.shiftKey ? -1 : 1, results.length);
                 break;
             case "ArrowDown":
                 event.preventDefault();
-                selectedIndex = (selectedIndex + 1) % results.length;
+                moveSelection(1, results.length);
                 break;
             case "ArrowUp":
                 event.preventDefault();
-                selectedIndex =
-                    (selectedIndex - 1 + results.length) % results.length;
+                moveSelection(-1, results.length);
                 break;
             case "Enter":
                 event.preventDefault();
-                launchSelected();
+                void launchSelected();
                 break;
             case "Escape":
-                appName = "";
-                selectedIndex = 0;
-                getCurrentWindow().hide();
-                break;
-            default:
-                if (/^[a-zA-Z]$/.test(event.key)) {
-                    selectedIndex = 0;
-                }
+                event.preventDefault();
+                void hideWindow();
                 break;
         }
     }
@@ -104,24 +164,36 @@
 
 <!-- svelte-ignore a11y_autofocus -->
 <input
+    bind:this={inputEl}
     type="text"
     id="app_name"
     bind:value={appName}
     autofocus
+    autocomplete="off"
+    autocorrect="off"
+    autocapitalize="off"
+    spellcheck={false}
+    oninput={handleInput}
     onkeydown={handleKey}
 />
 
-<ul id="app_list">
-    {#each visibleApps() as app, i}
-        <li class:selected={i + visibleOffset() === selectedIndex}>
-            {app.name}
-        </li>
-    {/each}
-</ul>
+{#snippet listView()}
+    {@const view = visibleWindow()}
+    <ul id="app_list">
+        {#each view.items as app, i}
+            <li class:selected={i + view.offset === selectedIndex}>
+                <span class="item-name">{app.name}</span>
+            </li>
+        {/each}
+    </ul>
+{/snippet}
+
+{@render listView()}
 
 <style>
     #app_name {
         position: absolute;
+        top: 8px;
         left: 50%;
         transform: translateX(-50%);
         width: 94%;
@@ -155,6 +227,10 @@
     }
 
     #app_list li {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
         background-color: var(--background);
         border: 1px solid var(--border);
         border-radius: 0.5em;
@@ -171,5 +247,11 @@
     #app_list li.selected {
         background-color: var(--selected_bg);
         color: var(--selected_text);
+    }
+
+    .item-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 </style>
