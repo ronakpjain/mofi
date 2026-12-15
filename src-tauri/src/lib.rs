@@ -295,7 +295,7 @@ mod tests {
                 name,
                 id
             ));
-            fs::create_dir_all(&path).unwrap();
+            fs::create_dir(&path).unwrap();
             Self { path }
         }
 
