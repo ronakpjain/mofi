@@ -98,6 +98,10 @@
             await refreshData();
         }).then((unlisten) => unlisteners.push(unlisten));
 
+        void listen<AppInfo[]>("mofi://apps-updated", (event) => {
+            apps = event.payload;
+        }).then((unlisten) => unlisteners.push(unlisten));
+
         const handleWindowFocus = () => {
             inputEl?.focus();
         };

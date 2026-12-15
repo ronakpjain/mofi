@@ -13,6 +13,7 @@ mod config_edit;
 mod files;
 mod history;
 mod system;
+mod watcher;
 
 use files::FileEntry;
 use history::LaunchHistory;
@@ -29,6 +30,7 @@ use tauri::{
     Emitter, Manager, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use watcher::AppRegistry;
 
 fn default_background() -> String {
     "#1e1e2e".to_string()
@@ -254,10 +256,8 @@ fn list_apps_in_dirs(app_dirs: &[PathBuf]) -> Vec<AppInfo> {
     apps
 }
 
-/// Tauri command returning installed macOS applications from standard system
-/// and user application directories.
-#[tauri::command]
-fn list_apps() -> Vec<AppInfo> {
+/// Returns the standard macOS directories scanned for `.app` bundles.
+fn default_app_dirs() -> Vec<PathBuf> {
     let mut app_dirs = vec![
         PathBuf::from("/Applications"),
         PathBuf::from("/System/Applications"),
@@ -268,7 +268,14 @@ fn list_apps() -> Vec<AppInfo> {
         app_dirs.push(PathBuf::from(home).join("Applications"));
     }
 
-    list_apps_in_dirs(&app_dirs)
+    app_dirs
+}
+
+/// Tauri command returning installed macOS applications from the watched
+/// in-memory `AppRegistry`, rescanning immediately if any directory changed.
+#[tauri::command]
+fn list_apps(registry: tauri::State<'_, AppRegistry>) -> Vec<AppInfo> {
+    registry.get_or_refresh()
 }
 
 /// Looks up an alias shell command for `app_name` using case-insensitive matching.
@@ -666,6 +673,11 @@ pub fn run() {
                     let _ = blur_window.hide();
                 }
             });
+
+            // --- Background App & Config Auto-Reload Watcher ---
+            let registry = AppRegistry::new(default_app_dirs());
+            app.manage(registry.clone());
+            watcher::spawn_background_watcher(app.handle().clone(), registry);
 
             // --- macOS Agent App (no dock icon) ---
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
