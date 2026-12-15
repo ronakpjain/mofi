@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "Window lifecycle and global shortcut capabilities for the main mofi launcher window",
   "windows": ["main"],
   "permissions": [
     "core:default",

@@ -1,3 +1,8 @@
+# Default Catppuccin Mocha color theme for mofi.
+# Place overrides under `[colors]` in `~/.config/mofi/mofi.toml`
+# (or copy this file to `~/.config/mofi/colors.toml` as a legacy fallback).
+# Any omitted keys automatically inherit these defaults.
+
 background = "#1e1e2e"
 border = "#fab387"
 text = "#fab387"
