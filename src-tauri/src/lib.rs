@@ -9,6 +9,7 @@
 //! - Managing the borderless floating window, macOS menu bar tray icon, and
 //!   configurable global toggle shortcut.
 
+mod config_edit;
 mod files;
 mod history;
 mod system;
@@ -424,6 +425,19 @@ fn run_system_action(action: String, app: tauri::AppHandle) -> Result<String, St
     system::run_system_action(&action, &app)
 }
 
+/// Adds or updates an alias in `~/.config/mofi/mofi.toml`, preserving existing
+/// comments and configuration sections.
+#[tauri::command]
+fn save_alias(name: String, command: String) -> Result<String, String> {
+    config_edit::save_alias(&name, &command)
+}
+
+/// Removes an alias from `~/.config/mofi/mofi.toml` (case-insensitive).
+#[tauri::command]
+fn delete_alias(name: String) -> Result<bool, String> {
+    config_edit::delete_alias(&name)
+}
+
 /// Loads `mofi.toml` (with `colors.toml` fallback) from the current `$HOME`.
 fn load_mofi_config() -> MofiConfig {
     match std::env::var("HOME") {
@@ -672,7 +686,9 @@ pub fn run() {
             browse_path,
             search_files,
             open_path,
-            run_system_action
+            run_system_action,
+            save_alias,
+            delete_alias
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
