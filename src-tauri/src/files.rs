@@ -225,18 +225,27 @@ pub fn search_files(query: &str, limit: usize) -> Vec<FileEntry> {
 }
 
 /// Opens a file or directory using macOS `open`, or reveals it in Finder when
-/// `reveal` is `true` (`open -R`).
+/// `reveal` is `true` (`open -R`). Expands a leading `~` against `$HOME`.
 pub fn open_path(path: &str, reveal: bool) -> Result<String, String> {
-    let target = Path::new(path);
-    if !target.exists() {
-        return Err(format!("Path not found: '{}'", path));
+    let trimmed = path.trim();
+    let expanded = if trimmed == "~" || trimmed.starts_with("~/") {
+        let home = std::env::var("HOME")
+            .map(PathBuf::from)
+            .map_err(|_| "HOME directory is not set".to_string())?;
+        expand_tilde(trimmed, &home)
+    } else {
+        PathBuf::from(trimmed)
+    };
+
+    if !expanded.exists() {
+        return Err(format!("Path not found: '{}'", expanded.display()));
     }
 
     let mut cmd = Command::new("open");
     if reveal {
         cmd.arg("-R");
     }
-    cmd.arg(target);
+    cmd.arg(&expanded);
 
     let status = cmd
         .status()

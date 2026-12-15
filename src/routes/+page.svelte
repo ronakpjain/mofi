@@ -3,7 +3,11 @@
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
     import { getCurrentWindow } from "@tauri-apps/api/window";
     import { onMount } from "svelte";
-    import { parseAliasAction } from "$lib/alias";
+    import {
+        aliasTargetTag,
+        parseAliasAction,
+        parseAliasTarget,
+    } from "$lib/alias";
     import { evaluateQuery } from "$lib/calculator";
     import {
         classifyIntent,
@@ -202,6 +206,41 @@
         }, 120);
     }
 
+    /** Builds a LauncherItem for a standalone `[aliases]` entry with typed target metadata. */
+    function makeAliasItem(
+        aliasName: string,
+        rawTarget: string,
+        score: number,
+        indices: number[],
+    ): LauncherItem {
+        const target = parseAliasTarget(rawTarget);
+        const copyValue =
+            target.kind === "url"
+                ? target.url
+                : target.kind === "file"
+                  ? target.path
+                  : target.kind === "copy"
+                    ? target.text
+                    : target.kind === "app"
+                      ? target.app
+                      : target.kind === "shell"
+                        ? target.command
+                        : rawTarget;
+
+        return {
+            id: `alias:${aliasName.toLowerCase()}`,
+            title: aliasName,
+            kind: "alias",
+            tag: aliasTargetTag(rawTarget),
+            indices,
+            score,
+            command: rawTarget,
+            filePath: target.kind === "file" ? target.path : undefined,
+            url: target.kind === "url" ? target.url : undefined,
+            copyValue,
+        };
+    }
+
     /**
      * Builds the unified, classifier-ranked launcher result list for the current query.
      *
@@ -232,7 +271,7 @@
                             id: `alias_save:${aliasAction.name.toLowerCase()}`,
                             title: `${verb} ${aliasAction.name} = ${aliasAction.command}`,
                             kind: "alias_save",
-                            tag: "alias",
+                            tag: aliasTargetTag(aliasAction.command),
                             indices: [],
                             score: 100_000,
                             aliasName: aliasAction.name,
@@ -346,16 +385,14 @@
                 const lower = aliasName.toLowerCase();
                 if (installedNames.has(lower)) continue;
                 const key = `alias:${lower}`;
-                idleItems.push({
-                    id: key,
-                    title: aliasName,
-                    kind: "alias",
-                    tag: "alias",
-                    indices: [],
-                    score: frecencyBoost(launchHistory[key], nowSecs),
-                    command,
-                    copyValue: command,
-                });
+                idleItems.push(
+                    makeAliasItem(
+                        aliasName,
+                        command,
+                        frecencyBoost(launchHistory[key], nowSecs),
+                        [],
+                    ),
+                );
             }
 
             idleItems.sort(
@@ -487,16 +524,14 @@
                 if (match) {
                     const key = `alias:${lower}`;
                     const freq = frecencyBoost(launchHistory[key], nowSecs);
-                    items.push({
-                        id: key,
-                        title: aliasName,
-                        kind: "alias",
-                        tag: "alias",
-                        indices: match.indices,
-                        score: match.score + freq + appBoost,
-                        command,
-                        copyValue: command,
-                    });
+                    items.push(
+                        makeAliasItem(
+                            aliasName,
+                            command,
+                            match.score + freq + appBoost,
+                            match.indices,
+                        ),
+                    );
                 }
             }
         }
@@ -643,10 +678,74 @@
             return;
         }
 
-        if ((item.kind === "alias" || item.kind === "shell") && item.command) {
+        if (item.kind === "alias" && item.command) {
+            const target = parseAliasTarget(item.command);
+            if (target.kind === "url") {
+                await invoke("record_launch", { key: item.id });
+                await invoke("open_url", { url: target.url });
+                await hideWindow();
+                return;
+            }
+            if (target.kind === "app") {
+                await invoke("record_launch", { key: item.id });
+                await invoke("launch_app_target", { target: target.app });
+                await hideWindow();
+                return;
+            }
+            if (target.kind === "file") {
+                await invoke("record_launch", { key: item.id });
+                await invoke("open_path", {
+                    path: target.path,
+                    reveal: false,
+                });
+                await hideWindow();
+                return;
+            }
+            if (target.kind === "system") {
+                if (target.action === "reload") {
+                    await refreshData();
+                    appName = "";
+                    fileResults = [];
+                    lastFileKey = "";
+                    selectedIndex = 0;
+                    return;
+                }
+                await invoke("record_launch", { key: item.id });
+                await invoke("run_system_action", { action: target.action });
+                await hideWindow();
+                return;
+            }
+            if (target.kind === "copy") {
+                await invoke("record_launch", { key: item.id });
+                await invoke("copy_to_clipboard", { text: target.text });
+                await hideWindow();
+                return;
+            }
+            if (target.kind === "search") {
+                const web = extractSearchIntent(
+                    target.query,
+                    searches,
+                    defaultSearch,
+                );
+                if (web) {
+                    await invoke("record_launch", { key: item.id });
+                    await invoke("open_url", { url: web.url });
+                    await hideWindow();
+                }
+                return;
+            }
+            await invoke("run_shell_command", {
+                command: target.command,
+                historyKey: item.id,
+            });
+            await hideWindow();
+            return;
+        }
+
+        if (item.kind === "shell" && item.command) {
             await invoke("run_shell_command", {
                 command: item.command,
-                historyKey: item.kind === "alias" ? item.id : null,
+                historyKey: null,
             });
             await hideWindow();
             return;

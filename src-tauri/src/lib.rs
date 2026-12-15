@@ -284,11 +284,11 @@ fn alias_command<'a>(config: &'a MofiConfig, app_name: &str) -> Option<&'a str> 
 /// Launches an installed `.app` bundle (or its configured `[aliases]` override)
 /// and records the launch in frecency history.
 #[tauri::command]
-fn launch_app(app_path: String, app_name: String) -> Result<String, String> {
+fn launch_app(app_path: String, app_name: String, app: tauri::AppHandle) -> Result<String, String> {
     let history_key = format!("app:{}", app_name.to_lowercase());
     let config = load_mofi_config();
-    if let Some(command) = alias_command(&config, &app_name) {
-        let result = run_alias_command(command)?;
+    if let Some(target) = alias_command(&config, &app_name) {
+        let result = execute_alias_override(target, &app)?;
         let _ = history::record_launch(&history_key);
         return Ok(result);
     }
@@ -308,6 +308,77 @@ fn launch_app(app_path: String, app_name: String) -> Result<String, String> {
     } else {
         Err("Failed to open app: exited with non-zero code".to_string())
     }
+}
+
+/// Launches a macOS application by bundle path or display name (`open -a`).
+#[tauri::command]
+fn launch_app_target(target: String) -> Result<String, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("Empty app target".to_string());
+    }
+
+    let status = if trimmed.starts_with('/') || trimmed.starts_with('~') {
+        return files::open_path(trimmed, false);
+    } else {
+        Command::new("open")
+            .arg("-a")
+            .arg(trimmed)
+            .status()
+            .map_err(|e| format!("Failed to launch app '{}': {}", trimmed, e))?
+    };
+
+    if status.success() {
+        Ok(format!("Launched {}", trimmed))
+    } else {
+        Err(format!("Failed to launch app '{}'", trimmed))
+    }
+}
+
+/// Executes an `[aliases]` target value supporting `url:`, `app:`, `file:`,
+/// `sys:`, `copy:`, and `cmd:` (default shell) schemes.
+fn execute_alias_override(raw: &str, app: &tauri::AppHandle) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        return open_url(trimmed.to_string());
+    }
+
+    if let Some((scheme, rest)) = trimmed.split_once(':') {
+        let payload = rest.trim();
+        match scheme.trim().to_ascii_lowercase().as_str() {
+            "url" | "link" => {
+                let normalized =
+                    if payload.starts_with("https://") || payload.starts_with("http://") {
+                        payload.to_string()
+                    } else {
+                        format!("https://{}", payload)
+                    };
+                return open_url(normalized);
+            }
+            "app" => return launch_app_target(payload.to_string()),
+            "file" | "path" | "dir" | "open" => return files::open_path(payload, false),
+            "sys" | "system" => {
+                let lower = payload.to_ascii_lowercase();
+                let normalized = match lower.as_str() {
+                    "dark" | "light" | "darkmode" | "dark mode" | "theme" => "dark-mode",
+                    "config" | "settings" | "open config" => "open-config",
+                    "lock screen" | "lock-screen" => "lock",
+                    "suspend" => "sleep",
+                    "exit" => "quit",
+                    other => other,
+                };
+                return system::run_system_action(normalized, app);
+            }
+            "copy" | "clip" => {
+                copy_to_clipboard(payload.to_string())?;
+                return Ok("Copied to clipboard".to_string());
+            }
+            "cmd" | "sh" | "shell" => return run_alias_command(payload),
+            _ => {}
+        }
+    }
+
+    run_alias_command(trimmed)
 }
 
 /// Returns the persisted frecency history map from `~/.config/mofi/history.json`.
@@ -675,6 +746,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             launch_app,
+            launch_app_target,
             list_apps,
             load_color_config,
             load_config,

@@ -18,7 +18,7 @@ You do **not** need to memorize separate prefixes to use mofi. A lightweight off
 - **System actions:** `turn on dark mode`, `lock my screen`, `put mac to sleep`, `edit mofi config`, `reload apps`, `quit mofi`
 - **Files & folders:** `open downloads folder`, `find resume.pdf`, `locate notes`, `~/`
 - **Web search & translate:** `how to center a div`, `github tauri v2`, `youtube lofi`, `translate bonjour`
-- **Custom aliases:** `alias dotfiles = open ~/.config`, `add alias Spotify -> spicetify auto`, `remove alias dotfiles` (auto-saved to `~/.config/mofi/mofi.toml`)
+- **Custom aliases (any action):** `alias github = url: https://github.com`, `alias dl = file: ~/Downloads`, `alias night = sys: dark`, `alias email = copy: me@example.com`, `remove alias github` (auto-saved to `~/.config/mofi/mofi.toml`)
 - **Shell commands:** `brew update`, `killall Finder`, `run git status`
 - **Direct URLs:** `github.com`, `localhost:3000`, `go to docs.rs/tauri`
 
@@ -60,11 +60,18 @@ Type any expression directly—or prefix with `=` to force evaluation—and pres
 - **Direct URLs:** type any `https://...`, `http://...`, `localhost:3000`, or bare domain (`github.com/ronakpjain/mofi`, `docs.rs/tauri`) to open it directly.
 - **Fallback search:** when a non-empty query matches no local item, mofi offers a one-press search using `default_search` (defaults to `g`).
 
-### 5. Custom Aliases & Shell Commands
-- **Add or update directly from mofi:** type `alias <name> = <command>` (or `add alias <name> -> <command>`, `alias <name> to <command>`, or `alias <name> <command>`) and press `Enter`. mofi writes the entry straight into `~/.config/mofi/mofi.toml` (creating the file if needed, preserving your comments and other sections) and reloads immediately.
+### 5. Custom Aliases (Arbitrary Actions) & Shell Commands
+- **Add or update directly from mofi:** type `alias <name> = <target>` (or `add alias <name> -> <target>`, `alias <name> to <target>`, or `alias <name> <target>`) and press `Enter`. mofi saves the entry straight into `~/.config/mofi/mofi.toml` (preserving comments and other sections) and reloads immediately.
+- **Supported alias target types:**
+  - `url:` (or bare `https://...`) — open a URL (`alias github = url: https://github.com`)
+  - `app:` — launch an app (`alias editor = app: Visual Studio Code`)
+  - `file:` / `path:` / `dir:` / `open:` — open a file or folder (`alias dl = file: ~/Downloads`; `Cmd+Enter` reveals in Finder)
+  - `sys:` / `system:` — run a built-in system action (`alias night = sys: dark-mode`, `sys: lock`, `sys: sleep`, `sys: config`, `sys: reload`, `sys: quit`)
+  - `copy:` / `clip:` — copy a snippet to the clipboard (`alias email = copy: me@example.com`)
+  - `search:` / `web:` — run a web search (`alias rust = search: gh rust`)
+  - `cmd:` / `sh:` / default — execute any shell command (`Spotify = "spicetify auto"`)
 - **Remove directly from mofi:** type `remove alias <name>` (or `delete alias <name>` / `unalias <name>`) and press `Enter`.
 - **App overrides:** an entry under `[aliases]` whose name matches an installed app (case-insensitive) replaces its launch action without duplicating the entry.
-- **Standalone aliases:** any `[aliases]` entry that does not match an installed app appears directly in search results with an `alias` tag.
 - **One-off shell commands:** type commands directly (`brew update`, `killall Finder`) or prefix with `>` / `$` / `run` to execute in a detached login shell (`/bin/zsh -lc`).
 
 ### 6. Built-in System Actions
@@ -123,7 +130,10 @@ selected_text = "#1e1e2e"
 
 [aliases]
 Spotify = "spicetify auto"
-Dotfiles = "open ~/.config"
+github = "url: https://github.com"
+dl = "file: ~/Downloads"
+night = "sys: dark-mode"
+email = "copy: me@example.com"
 
 [searches]
 crates = "https://crates.io/search?q={query}"
