@@ -3,32 +3,15 @@
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
     import { getCurrentWindow } from "@tauri-apps/api/window";
     import { onMount } from "svelte";
+    import { evaluateQuery } from "$lib/calculator";
     import {
         frecencyBoost,
         fuzzyMatch,
         highlightSegments,
         type LaunchHistory,
     } from "$lib/search";
+    import type { AppInfo, ColorConfig, LauncherItem } from "$lib/types";
     import "./global.css";
-
-    interface AppInfo {
-        name: string;
-        path: string;
-    }
-
-    interface RankedApp {
-        app: AppInfo;
-        score: number;
-        indices: number[];
-    }
-
-    interface ColorConfig {
-        background: string;
-        border: string;
-        text: string;
-        selected_bg: string;
-        selected_text: string;
-    }
 
     const VISIBLE_COUNT = 5;
 
@@ -81,42 +64,67 @@
         };
     });
 
-    function filteredApps(): RankedApp[] {
+    function buildResults(): LauncherItem[] {
         const query = appName.trim();
         const nowSecs = Math.floor(Date.now() / 1000);
-        const ranked: RankedApp[] = [];
+        const items: LauncherItem[] = [];
 
+        const calc = evaluateQuery(query);
+        if (calc) {
+            items.push({
+                id: `calc:${query}`,
+                title: calc.display,
+                kind: "calc",
+                tag: calc.tag,
+                indices: [],
+                score: 100_000,
+                copyValue: calc.copyValue,
+            });
+        }
+
+        const appItems: LauncherItem[] = [];
         for (const app of apps) {
             const historyKey = `app:${app.name.toLowerCase()}`;
             const boost = frecencyBoost(launchHistory[historyKey], nowSecs);
 
             if (!query) {
-                ranked.push({ app, score: boost, indices: [] });
+                appItems.push({
+                    id: historyKey,
+                    title: app.name,
+                    kind: "app",
+                    indices: [],
+                    score: boost,
+                    appPath: app.path,
+                    copyValue: app.path,
+                });
                 continue;
             }
 
             const match = fuzzyMatch(query, app.name);
             if (match) {
-                ranked.push({
-                    app,
-                    score: match.score + boost,
+                appItems.push({
+                    id: historyKey,
+                    title: app.name,
+                    kind: "app",
                     indices: match.indices,
+                    score: match.score + boost,
+                    appPath: app.path,
+                    copyValue: app.path,
                 });
             }
         }
 
-        ranked.sort(
+        appItems.sort(
             (a, b) =>
                 b.score - a.score ||
-                a.app.name
-                    .toLowerCase()
-                    .localeCompare(b.app.name.toLowerCase()),
+                a.title.toLowerCase().localeCompare(b.title.toLowerCase()),
         );
-        return ranked;
+
+        return [...items, ...appItems];
     }
 
-    function visibleWindow(): { items: RankedApp[]; offset: number } {
-        const full = filteredApps();
+    function visibleWindow(): { items: LauncherItem[]; offset: number } {
+        const full = buildResults();
         if (full.length === 0) {
             return { items: [], offset: 0 };
         }
@@ -148,15 +156,27 @@
         await getCurrentWindow().hide();
     }
 
-    async function launchSelected(): Promise<void> {
-        const full = filteredApps();
-        const selected = full[selectedIndex];
-        if (selected) {
+    async function executeItem(item: LauncherItem): Promise<void> {
+        if (item.kind === "calc" && item.copyValue !== undefined) {
+            await invoke("copy_to_clipboard", { text: item.copyValue });
+            await hideWindow();
+            return;
+        }
+
+        if (item.kind === "app" && item.appPath) {
             await invoke("launch_app", {
-                appPath: selected.app.path,
-                appName: selected.app.name,
+                appPath: item.appPath,
+                appName: item.title,
             });
             await hideWindow();
+        }
+    }
+
+    async function launchSelected(): Promise<void> {
+        const full = buildResults();
+        const selected = full[selectedIndex];
+        if (selected) {
+            await executeItem(selected);
         }
     }
 
@@ -165,7 +185,7 @@
     }
 
     function handleKey(event: KeyboardEvent): void {
-        const results = filteredApps();
+        const results = buildResults();
 
         if (event.ctrlKey && !event.metaKey && !event.altKey) {
             if (event.key === "n" || event.key === "j") {
@@ -223,14 +243,17 @@
 {#snippet listView()}
     {@const view = visibleWindow()}
     <ul id="app_list">
-        {#each view.items as entry, i}
+        {#each view.items as item, i}
             <li class:selected={i + view.offset === selectedIndex}>
                 <span class="item-name">
-                    {#each highlightSegments(entry.app.name, entry.indices) as seg}
+                    {#each highlightSegments(item.title, item.indices) as seg}
                         {#if seg.matched}<span class="match">{seg.text}</span
                             >{:else}{seg.text}{/if}
                     {/each}
                 </span>
+                {#if item.tag}
+                    <span class="item-tag">{item.tag}</span>
+                {/if}
             </li>
         {/each}
     </ul>
@@ -301,6 +324,12 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    .item-tag {
+        flex-shrink: 0;
+        font-size: 0.8em;
+        opacity: 0.65;
     }
 
     .match {

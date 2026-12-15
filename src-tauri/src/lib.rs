@@ -4,9 +4,10 @@ use history::LaunchHistory;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::TrayIconBuilder,
@@ -207,6 +208,30 @@ fn record_launch(key: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn copy_to_clipboard(text: String) -> Result<(), String> {
+    let mut child = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to invoke pbcopy: {}", e))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("Failed to write to pbcopy: {}", e))?;
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed to wait for pbcopy: {}", e))?;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err("pbcopy exited with non-zero status".to_string())
+    }
+}
+
+#[tauri::command]
 fn load_color_config() -> ColorConfig {
     let config = load_mofi_config();
     config.colors.unwrap_or_default()
@@ -389,7 +414,8 @@ pub fn run() {
             list_apps,
             load_color_config,
             get_launch_history,
-            record_launch
+            record_launch,
+            copy_to_clipboard
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
