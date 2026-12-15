@@ -155,14 +155,19 @@ jobs:
       - name: Install Tauri CLI
         run: |
           case "$(uname -m)" in
-            arm64) arch="aarch64" ;;
-            x86_64) arch="x86_64" ;;
+            arm64)
+              arch=aarch64
+              sha=fa36501c37b3202bf7c48b906b08c388fb2c9140f59412e1d89146f71c1f7214 ;;
+            x86_64)
+              arch=x86_64
+              sha=e0f22baa804ef1a2aea21602f98b01829c9d0d33b72ba49b130f6d80164e16f1 ;;
             *) echo "Unsupported host architecture: $(uname -m)" >&2; exit 1 ;;
           esac
           dir="$RUNNER_TEMP/tauri-cli"
           mkdir -p "$dir"
           url="https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v${TAURI_CLI_VERSION}/cargo-tauri-${arch}-apple-darwin.zip"
-          curl -fsSL "$url" -o "$dir/tauri-cli.zip"
+          curl -fsSL --retry 3 "$url" -o "$dir/tauri-cli.zip"
+          echo "$sha  $dir/tauri-cli.zip" | shasum -a 256 -c -
           unzip -q -o "$dir/tauri-cli.zip" cargo-tauri -d "$dir"
           chmod +x "$dir/cargo-tauri"
           "$dir/cargo-tauri" --version
@@ -174,12 +179,9 @@ jobs:
           path: build
 
       - name: Build Tauri app
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tauriScript: ${{ runner.temp }}/tauri-cli/cargo-tauri
-          args: --target ${{ matrix.target }} --config .github/tauri-release.conf.json
+        run: |
+          "$RUNNER_TEMP/tauri-cli/cargo-tauri" build \
+            --target "${{ matrix.target }}" --config .github/tauri-release.conf.json
 
       - name: Get commit hash
         id: commit
