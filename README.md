@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" alt="mofi terminal prompt: &gt;m_" width="112" height="112" />
+<img src="src-tauri/icons/128x128@2x.png?v=6c4bef3" alt="mofi terminal prompt: &gt;m_" width="112" height="112" />
 
 # mofi
 
