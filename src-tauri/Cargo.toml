@@ -1,6 +1,6 @@
 [package]
 name = "mofi"
-version = "1.0.0"
+version = "1.1.0"
 description = "A minimal, keyboard-first Spotlight replacement for macOS"
 authors = ["Ronak Jain"]
 license = "MIT"
