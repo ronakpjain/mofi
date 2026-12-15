@@ -3,11 +3,23 @@
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
     import { getCurrentWindow } from "@tauri-apps/api/window";
     import { onMount } from "svelte";
+    import {
+        frecencyBoost,
+        fuzzyMatch,
+        highlightSegments,
+        type LaunchHistory,
+    } from "$lib/search";
     import "./global.css";
 
     interface AppInfo {
         name: string;
         path: string;
+    }
+
+    interface RankedApp {
+        app: AppInfo;
+        score: number;
+        indices: number[];
     }
 
     interface ColorConfig {
@@ -22,16 +34,19 @@
 
     let appName: string = $state("");
     let apps: AppInfo[] = $state([]);
+    let launchHistory: LaunchHistory = $state({});
     let selectedIndex: number = $state(0);
     let inputEl: HTMLInputElement | null = $state(null);
 
     async function refreshData(): Promise<void> {
-        const [loadedApps, colors] = await Promise.all([
+        const [loadedApps, colors, history] = await Promise.all([
             invoke<AppInfo[]>("list_apps"),
             invoke<ColorConfig>("load_color_config"),
+            invoke<LaunchHistory>("get_launch_history"),
         ]);
 
         apps = loadedApps;
+        launchHistory = history;
         for (const [key, value] of Object.entries(colors)) {
             document.documentElement.style.setProperty(`--${key}`, value);
         }
@@ -66,13 +81,41 @@
         };
     });
 
-    function filteredApps(): AppInfo[] {
-        const query = appName.trim().toLowerCase();
-        if (!query) return apps;
-        return apps.filter((app) => app.name.toLowerCase().includes(query));
+    function filteredApps(): RankedApp[] {
+        const query = appName.trim();
+        const nowSecs = Math.floor(Date.now() / 1000);
+        const ranked: RankedApp[] = [];
+
+        for (const app of apps) {
+            const historyKey = `app:${app.name.toLowerCase()}`;
+            const boost = frecencyBoost(launchHistory[historyKey], nowSecs);
+
+            if (!query) {
+                ranked.push({ app, score: boost, indices: [] });
+                continue;
+            }
+
+            const match = fuzzyMatch(query, app.name);
+            if (match) {
+                ranked.push({
+                    app,
+                    score: match.score + boost,
+                    indices: match.indices,
+                });
+            }
+        }
+
+        ranked.sort(
+            (a, b) =>
+                b.score - a.score ||
+                a.app.name
+                    .toLowerCase()
+                    .localeCompare(b.app.name.toLowerCase()),
+        );
+        return ranked;
     }
 
-    function visibleWindow(): { items: AppInfo[]; offset: number } {
+    function visibleWindow(): { items: RankedApp[]; offset: number } {
         const full = filteredApps();
         if (full.length === 0) {
             return { items: [], offset: 0 };
@@ -107,11 +150,11 @@
 
     async function launchSelected(): Promise<void> {
         const full = filteredApps();
-        const selectedApp = full[selectedIndex];
-        if (selectedApp) {
+        const selected = full[selectedIndex];
+        if (selected) {
             await invoke("launch_app", {
-                appPath: selectedApp.path,
-                appName: selectedApp.name,
+                appPath: selected.app.path,
+                appName: selected.app.name,
             });
             await hideWindow();
         }
@@ -180,9 +223,14 @@
 {#snippet listView()}
     {@const view = visibleWindow()}
     <ul id="app_list">
-        {#each view.items as app, i}
+        {#each view.items as entry, i}
             <li class:selected={i + view.offset === selectedIndex}>
-                <span class="item-name">{app.name}</span>
+                <span class="item-name">
+                    {#each highlightSegments(entry.app.name, entry.indices) as seg}
+                        {#if seg.matched}<span class="match">{seg.text}</span
+                            >{:else}{seg.text}{/if}
+                    {/each}
+                </span>
             </li>
         {/each}
     </ul>
@@ -253,5 +301,10 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    .match {
+        text-decoration: underline;
+        text-underline-offset: 2px;
     }
 </style>

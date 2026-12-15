@@ -1,3 +1,6 @@
+mod history;
+
+use history::LaunchHistory;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -168,9 +171,12 @@ fn alias_command<'a>(config: &'a MofiConfig, app_name: &str) -> Option<&'a str> 
 
 #[tauri::command]
 fn launch_app(app_path: String, app_name: String) -> Result<String, String> {
+    let history_key = format!("app:{}", app_name.to_lowercase());
     let config = load_mofi_config();
     if let Some(command) = alias_command(&config, &app_name) {
-        return run_alias_command(command);
+        let result = run_alias_command(command)?;
+        let _ = history::record_launch(&history_key);
+        return Ok(result);
     }
 
     if !Path::new(&app_path).exists() {
@@ -183,10 +189,21 @@ fn launch_app(app_path: String, app_name: String) -> Result<String, String> {
         .map_err(|e| format!("Failed to launch app: {}", e))?;
 
     if status.success() {
+        let _ = history::record_launch(&history_key);
         Ok("App opened successfully".to_string())
     } else {
         Err("Failed to open app: exited with non-zero code".to_string())
     }
+}
+
+#[tauri::command]
+fn get_launch_history() -> LaunchHistory {
+    history::load_history()
+}
+
+#[tauri::command]
+fn record_launch(key: String) -> Result<(), String> {
+    history::record_launch(&key)
 }
 
 #[tauri::command]
@@ -370,7 +387,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             launch_app,
             list_apps,
-            load_color_config
+            load_color_config,
+            get_launch_history,
+            record_launch
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
