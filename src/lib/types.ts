@@ -47,7 +47,8 @@ export type LauncherItemKind =
     | "url"
     | "web"
     | "file"
-    | "system";
+    | "system"
+    | "hint";
 
 /** Unified display and execution model for every selectable row in mofi. */
 export interface LauncherItem {

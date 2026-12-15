@@ -96,8 +96,12 @@
     }
 
     function parseFileSearchQuery(query: string): string | null {
-        if (query.length >= 2 && (query.startsWith("f ") || query.startsWith("F "))) {
-            return query.slice(2).trim();
+        const leadingTrimmed = query.trimStart();
+        if (
+            leadingTrimmed.length >= 2 &&
+            (leadingTrimmed.startsWith("f ") || leadingTrimmed.startsWith("F "))
+        ) {
+            return leadingTrimmed.slice(2).trim();
         }
         return null;
     }
@@ -116,15 +120,17 @@
         const seq = ++fileRequestSeq;
 
         if (isPathQuery(query)) {
-            void invoke<FileEntry[]>("browse_path", { query }).then((entries) => {
-                if (seq === fileRequestSeq) {
-                    fileResults = entries;
-                }
-            });
+            void invoke<FileEntry[]>("browse_path", { query }).then(
+                (entries) => {
+                    if (seq === fileRequestSeq) {
+                        fileResults = entries;
+                    }
+                },
+            );
             return;
         }
 
-        const fileQuery = parseFileSearchQuery(query);
+        const fileQuery = parseFileSearchQuery(rawQuery);
         if (fileQuery !== null) {
             if (!fileQuery) {
                 fileResults = [];
@@ -166,6 +172,27 @@
         return null;
     }
 
+    /** Returns a compact badge label reflecting the active command/result mode. */
+    function activeModeBadge(results: LauncherItem[]): string | null {
+        const trimmed = appName.trim();
+        if (!trimmed) return null;
+        if (isPathQuery(trimmed)) return "~ path";
+        if (parseFileSearchQuery(appName) !== null) return "f files";
+        if (trimmed.startsWith(":")) return ": sys";
+        if (parseShellQuery(trimmed) !== null) return "> cmd";
+        if (trimmed.startsWith("=")) return "= calc";
+
+        const top = results[0];
+        if (!top) return null;
+        if (top.kind === "calc") return top.tag ?? "= calc";
+        if (top.kind === "web") return "search";
+        if (top.kind === "url") return "url";
+        if (top.kind === "system") return ": sys";
+        if (top.kind === "alias") return "@ alias";
+        if (top.kind === "app") return "app";
+        return null;
+    }
+
     /**
      * Builds the ordered launcher result list for the current query.
      *
@@ -179,11 +206,23 @@
 
         // Path browsing mode (/... or ~/...)
         if (isPathQuery(query)) {
+            if (fileResults.length === 0) {
+                return [
+                    {
+                        id: "hint:path",
+                        title: "No matching files or folders",
+                        kind: "hint",
+                        tag: "~ path",
+                        indices: [],
+                        score: 0,
+                    },
+                ];
+            }
             return fileResults.map((entry) => ({
                 id: `file:${entry.path}`,
                 title: entry.display_path,
                 kind: "file",
-                tag: entry.is_dir ? "dir" : "file",
+                tag: entry.is_dir ? "~ dir" : "~ file",
                 indices: [],
                 score: 0,
                 filePath: entry.path,
@@ -194,12 +233,37 @@
         }
 
         // Spotlight file search mode (f <query>)
-        if (parseFileSearchQuery(query) !== null) {
+        const fileSearchQuery = parseFileSearchQuery(appName);
+        if (fileSearchQuery !== null) {
+            if (!fileSearchQuery) {
+                return [
+                    {
+                        id: "hint:files",
+                        title: "Type a filename to search in ~",
+                        kind: "hint",
+                        tag: "f files",
+                        indices: [],
+                        score: 0,
+                    },
+                ];
+            }
+            if (fileResults.length === 0) {
+                return [
+                    {
+                        id: "hint:files-empty",
+                        title: `No files matching "${fileSearchQuery}"`,
+                        kind: "hint",
+                        tag: "f files",
+                        indices: [],
+                        score: 0,
+                    },
+                ];
+            }
             return fileResults.map((entry) => ({
                 id: `file:${entry.path}`,
                 title: entry.display_path,
                 kind: "file",
-                tag: entry.is_dir ? "dir" : "file",
+                tag: entry.is_dir ? "~ dir" : "~ file",
                 indices: [],
                 score: 0,
                 filePath: entry.path,
@@ -221,7 +285,7 @@
                         id: historyKey,
                         title: action.title,
                         kind: "system",
-                        tag: "sys",
+                        tag: ": sys",
                         indices: [],
                         score: boost,
                         systemAction: action.id,
@@ -238,7 +302,7 @@
                         id: historyKey,
                         title: action.title,
                         kind: "system",
-                        tag: "sys",
+                        tag: ": sys",
                         indices: match.indices,
                         score: match.score + boost,
                         systemAction: action.id,
@@ -256,17 +320,42 @@
         // Explicit shell mode (> cmd or $ cmd)
         const shellCmd = parseShellQuery(query);
         if (shellCmd !== null) {
-            if (!shellCmd) return [];
+            if (!shellCmd) {
+                return [
+                    {
+                        id: "hint:shell",
+                        title: "Type a shell command to run",
+                        kind: "hint",
+                        tag: "> cmd",
+                        indices: [],
+                        score: 0,
+                    },
+                ];
+            }
             return [
                 {
                     id: `shell:${shellCmd}`,
                     title: shellCmd,
                     kind: "shell",
-                    tag: "cmd",
+                    tag: "> cmd",
                     indices: [],
                     score: 100_000,
                     command: shellCmd,
                     copyValue: shellCmd,
+                },
+            ];
+        }
+
+        // Explicit calculator prefix with no expression yet
+        if (query === "=") {
+            return [
+                {
+                    id: "hint:calc",
+                    title: "Type math, base, or unit conversion (e.g. 72 f to c)",
+                    kind: "hint",
+                    tag: "= calc",
+                    indices: [],
+                    score: 0,
                 },
             ];
         }
@@ -280,7 +369,7 @@
                 id: `calc:${query}`,
                 title: calc.display,
                 kind: "calc",
-                tag: calc.tag,
+                tag: `= ${calc.tag}`,
                 indices: [],
                 score: 100_000,
                 copyValue: calc.copyValue,
@@ -292,9 +381,9 @@
         if (webSearch) {
             topItems.push({
                 id: `web:${webSearch.prefix}:${webSearch.query}`,
-                title: `${webSearch.prefix}: ${webSearch.query}`,
+                title: webSearch.query,
                 kind: "web",
-                tag: "web",
+                tag: `search · ${webSearch.prefix}`,
                 indices: [],
                 score: 95_000,
                 url: webSearch.url,
@@ -331,6 +420,7 @@
                     id: historyKey,
                     title: app.name,
                     kind: "app",
+                    tag: "app",
                     indices: [],
                     score: boost,
                     appPath: app.path,
@@ -345,6 +435,7 @@
                     id: historyKey,
                     title: app.name,
                     kind: "app",
+                    tag: "app",
                     indices: match.indices,
                     score: match.score + boost,
                     appPath: app.path,
@@ -366,7 +457,7 @@
                     id: historyKey,
                     title: aliasName,
                     kind: "alias",
-                    tag: "alias",
+                    tag: "@ alias",
                     indices: [],
                     score: boost,
                     command,
@@ -381,7 +472,7 @@
                     id: historyKey,
                     title: aliasName,
                     kind: "alias",
-                    tag: "alias",
+                    tag: "@ alias",
                     indices: match.indices,
                     score: match.score + boost,
                     command,
@@ -408,7 +499,7 @@
                         id: historyKey,
                         title: action.title,
                         kind: "system",
-                        tag: "sys",
+                        tag: ": sys",
                         indices: match.indices,
                         score: match.score - 80 + boost,
                         systemAction: action.id,
@@ -435,7 +526,7 @@
                 id: `web:fallback:${query}`,
                 title: `Search ${query}`,
                 kind: "web",
-                tag: defaultSearch,
+                tag: `search · ${defaultSearch}`,
                 indices: [],
                 score: 0,
                 url,
@@ -447,8 +538,10 @@
     }
 
     /** Returns the centered 5-item sliding viewport around `selectedIndex`. */
-    function visibleWindow(): { items: LauncherItem[]; offset: number } {
-        const full = buildResults();
+    function visibleWindow(full: LauncherItem[]): {
+        items: LauncherItem[];
+        offset: number;
+    } {
         if (full.length === 0) {
             return { items: [], offset: 0 };
         }
@@ -483,6 +576,10 @@
 
     /** Executes the primary action for a selected item (`Enter`). */
     async function executeItem(item: LauncherItem): Promise<void> {
+        if (item.kind === "hint") {
+            return;
+        }
+
         if (item.kind === "calc" && item.copyValue !== undefined) {
             await invoke("copy_to_clipboard", { text: item.copyValue });
             await hideWindow();
@@ -535,6 +632,10 @@
 
     /** Executes the secondary action (`Cmd+Enter` / `Option+Enter`): reveal in Finder or copy. */
     async function executeSecondaryAction(item: LauncherItem): Promise<void> {
+        if (item.kind === "hint") {
+            return;
+        }
+
         const targetPath = item.filePath ?? item.appPath;
         if (targetPath) {
             await invoke("open_path", { path: targetPath, reveal: true });
@@ -648,26 +749,37 @@
     }
 </script>
 
-<!-- svelte-ignore a11y_autofocus -->
-<input
-    bind:this={inputEl}
-    type="text"
-    id="app_name"
-    bind:value={appName}
-    autofocus
-    autocomplete="off"
-    autocorrect="off"
-    autocapitalize="off"
-    spellcheck={false}
-    oninput={handleInput}
-    onkeydown={handleKey}
-/>
+{#snippet launcherView()}
+    {@const full = buildResults()}
+    {@const badge = activeModeBadge(full)}
+    {@const view = visibleWindow(full)}
+    <!-- svelte-ignore a11y_autofocus -->
+    <input
+        bind:this={inputEl}
+        type="text"
+        id="app_name"
+        bind:value={appName}
+        placeholder="apps · = calc · ~ path · f files · : sys · > cmd · g search"
+        autofocus
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck={false}
+        oninput={handleInput}
+        onkeydown={handleKey}
+    />
 
-{#snippet listView()}
-    {@const view = visibleWindow()}
+    {#if badge}
+        <span class="mode-badge">{badge}</span>
+    {/if}
+
     <ul id="app_list">
         {#each view.items as item, i}
-            <li class:selected={i + view.offset === selectedIndex}>
+            <li
+                class:selected={item.kind !== "hint" &&
+                    i + view.offset === selectedIndex}
+                class:hint={item.kind === "hint"}
+            >
                 <span class="item-name">
                     {#each highlightSegments(item.title, item.indices) as seg}
                         {#if seg.matched}<span class="match">{seg.text}</span
@@ -675,14 +787,14 @@
                     {/each}
                 </span>
                 {#if item.tag}
-                    <span class="item-tag">{item.tag}</span>
+                    <span class="item-tag" data-kind={item.kind}>{item.tag}</span>
                 {/if}
             </li>
         {/each}
     </ul>
 {/snippet}
 
-{@render listView()}
+{@render launcherView()}
 
 <style>
     #app_name {
@@ -705,7 +817,25 @@
 
     #app_name::placeholder {
         color: var(--text);
-        opacity: 0.5;
+        opacity: 0.45;
+        font-size: 0.88em;
+    }
+
+    .mode-badge {
+        position: absolute;
+        top: 15px;
+        right: 16px;
+        padding: 2px 6px;
+        border: 1px solid var(--border);
+        border-radius: 0.35em;
+        background-color: var(--background);
+        color: var(--text);
+        font-family: "Hack", monospace;
+        font-size: 0.72em;
+        line-height: 1.2;
+        opacity: 0.85;
+        pointer-events: none;
+        z-index: 20;
     }
 
     #app_list {
@@ -743,6 +873,10 @@
         color: var(--selected_text);
     }
 
+    #app_list li.hint {
+        opacity: 0.7;
+    }
+
     .item-name {
         overflow: hidden;
         text-overflow: ellipsis;
@@ -751,8 +885,25 @@
 
     .item-tag {
         flex-shrink: 0;
-        font-size: 0.8em;
-        opacity: 0.65;
+        padding: 1px 6px;
+        border: 1px solid currentColor;
+        border-radius: 0.35em;
+        font-size: 0.74em;
+        line-height: 1.2;
+        letter-spacing: 0.02em;
+        opacity: 0.78;
+    }
+
+    .item-tag[data-kind="app"] {
+        border-style: dashed;
+        opacity: 0.55;
+    }
+
+    .item-tag[data-kind="calc"],
+    .item-tag[data-kind="system"],
+    .item-tag[data-kind="web"],
+    .item-tag[data-kind="shell"] {
+        opacity: 0.92;
     }
 
     .match {
