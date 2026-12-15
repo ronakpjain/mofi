@@ -474,11 +474,58 @@ fn run_alias_command(command: &str) -> Result<String, String> {
     Ok("Command executed successfully".to_string())
 }
 
+/// Computes the exact geometric top-left position to center a window on a monitor.
+fn centered_window_position(
+    monitor_pos: (i32, i32),
+    monitor_size: (u32, u32),
+    window_size: (u32, u32),
+) -> (i32, i32) {
+    let x = monitor_pos.0 + (monitor_size.0 as i32 - window_size.0 as i32) / 2;
+    let y = monitor_pos.1 + (monitor_size.1 as i32 - window_size.1 as i32) / 2;
+    (x, y)
+}
+
+/// Centers `window` geometrically on the monitor containing the cursor (falling
+/// back to the window's current or primary monitor).
+///
+/// We avoid `window.center()` on macOS because `NSWindow.center()` places
+/// windows in the upper third of the screen rather than the exact center.
+fn center_window_on_active_monitor(window: &tauri::WebviewWindow) {
+    let monitor = window
+        .cursor_position()
+        .ok()
+        .and_then(|cursor| {
+            let cx = cursor.x.round() as i32;
+            let cy = cursor.y.round() as i32;
+            window.available_monitors().ok()?.into_iter().find(|m| {
+                let pos = m.position();
+                let size = m.size();
+                cx >= pos.x
+                    && cx < pos.x + size.width as i32
+                    && cy >= pos.y
+                    && cy < pos.y + size.height as i32
+            })
+        })
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+
+    if let (Some(monitor), Ok(win_size)) = (monitor, window.outer_size()) {
+        let pos = monitor.position();
+        let size = monitor.size();
+        let (x, y) = centered_window_position(
+            (pos.x, pos.y),
+            (size.width, size.height),
+            (win_size.width, win_size.height),
+        );
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
 /// Re-centers, shows, and focuses the launcher window, then notifies the frontend
 /// via `mofi://shown` so it can reset query state and refresh apps/config.
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.center();
+        center_window_on_active_monitor(&window);
         let _ = window.show();
         let _ = window.set_focus();
         let _ = window.emit("mofi://shown", ());
@@ -935,6 +982,18 @@ border = "#cba6f7"
 
         let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, vec!["Alpha", "beta", "zed"]);
+    }
+
+    #[test]
+    fn centers_window_geometrically_on_monitor() {
+        assert_eq!(
+            centered_window_position((0, 0), (2560, 1600), (1200, 600)),
+            (680, 500)
+        );
+        assert_eq!(
+            centered_window_position((2560, 0), (1920, 1080), (600, 300)),
+            (3220, 390)
+        );
     }
 
     #[test]
