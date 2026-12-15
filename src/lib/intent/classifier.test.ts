@@ -151,7 +151,7 @@ describe("intent argument extractors", () => {
         expect(parseDirectUrl("docs.rs/tauri")).toBe("https://docs.rs/tauri");
     });
 
-    test("rankSystemActions matches natural phrases", () => {
+    test("rankSystemActions matches natural phrases without short-word false positives", () => {
         expect(rankSystemActions("put mac to sleep")[0]?.action.id).toBe(
             "sleep",
         );
@@ -161,5 +161,7 @@ describe("intent argument extractors", () => {
         expect(rankSystemActions("lock my computer")[0]?.action.id).toBe(
             "lock",
         );
+        expect(rankSystemActions("convert 72 f to c")).toEqual([]);
+        expect(rankSystemActions("how to center a div")).toEqual([]);
     });
 });

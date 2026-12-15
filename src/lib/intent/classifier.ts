@@ -302,13 +302,18 @@ export function rankSystemActions(
             }
         }
 
-        // Multi-word natural phrase token overlap (e.g. "put mac to sleep" -> "sleep")
+        // Multi-word natural phrase whole-word overlap (e.g. "put mac to sleep" -> "sleep")
         if (bestScore === -Infinity && tokens.length >= 2) {
+            const titleWords = action.title
+                .toLowerCase()
+                .split(/[^a-z0-9]+/)
+                .filter((w) => w.length >= 3);
             let hits = 0;
             for (const tok of tokens) {
+                if (tok.length < 3) continue;
                 if (
                     action.keywords.some((kw) => kw === tok) ||
-                    action.title.toLowerCase().includes(tok)
+                    titleWords.some((tw) => tw === tok)
                 ) {
                     hits++;
                 }
