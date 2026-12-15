@@ -10,6 +10,19 @@ A minimal, keyboard-first Spotlight replacement for macOS.
 
 ## Features & Usage
 
+### Natural-Language Intent Classifier
+You do **not** need to memorize separate prefixes to use mofi. A lightweight offline multinomial logistic regression classifier (`src/lib/intent/`, trained with `bun scripts/train_intent_classifier.ts`) classifies your query in real time into **app**, **calc**, **sys**, **file**, **search**, **cmd**, or **url** and displays the active mode badge in the search bar:
+
+- **Apps:** `spotify`, `vsc`, `open slack`, `launch ghostty`
+- **Calculator & units:** `2 + 2`, `what is 15% of 240?`, `convert 72 f to c`, `how many km in 5 miles`, `255 to hex`
+- **System actions:** `turn on dark mode`, `lock my screen`, `put mac to sleep`, `edit mofi config`, `reload apps`, `quit mofi`
+- **Files & folders:** `open downloads folder`, `find resume.pdf`, `locate notes`, `~/`
+- **Web search & translate:** `how to center a div`, `github tauri v2`, `youtube lofi`, `translate bonjour`
+- **Shell commands:** `brew update`, `killall Finder`, `run git status`
+- **Direct URLs:** `github.com`, `localhost:3000`, `go to docs.rs/tauri`
+
+Optional shorthand prefixes (`=`, `:`, `>`, `~/`, `/`, `g `, `gh `, `tr `) continue to work seamlessly if you prefer them.
+
 ### 1. Application Search & Frecency
 - Scans `/Applications`, `~/Applications`, `/System/Applications`, and `/System/Library/CoreServices` recursively without descending into `.app` bundles or hidden folders.
 - **Fuzzy & acronym matching:** matches prefixes, substrings, camelCase, and word-boundary acronyms (for example, `vsc` → `Visual Studio Code`), underlining matched characters in place.
@@ -149,6 +162,9 @@ bun run tauri build
 ### Testing & Linting
 
 ```bash
+# Retrain the intent classifier model weights (optional)
+bun scripts/train_intent_classifier.ts
+
 # Frontend unit tests, type-checking, and production bundle
 bun test
 bun run check
@@ -166,16 +182,23 @@ cargo test --locked
 ## Architecture
 
 ```text
+scripts/
+└── train_intent_classifier.ts # Offline softmax trainer + 5-fold CV for intent model
+
 src/
 ├── routes/
-│   ├── +page.svelte       # Main launcher UI, mode dispatch, and keyboard handling
-│   └── global.css         # Hack Nerd Font @font-face and theme background variables
+│   ├── +page.svelte           # Main launcher UI, intent ranking, and keyboard handling
+│   └── global.css             # Hack Nerd Font @font-face and themed window border
 └── lib/
-    ├── search.ts          # Fuzzy subsequence matcher, frecency boost, highlight spans
-    ├── calculator.ts      # Eval-free math, percentage, base, and unit converter
-    ├── queries.ts         # Shell command, direct URL, and web search prefix parsers
-    ├── system.ts          # Built-in macOS system action definitions
-    └── types.ts           # Shared frontend/backend TypeScript interfaces
+    ├── intent/
+    │   ├── features.ts        # Shared n-gram, structural, and context feature extractor
+    │   ├── model.ts           # Trained pruned logistic regression weights
+    │   └── classifier.ts      # Softmax inference + natural-language argument extractors
+    ├── search.ts              # Fuzzy subsequence matcher, frecency boost, highlight spans
+    ├── calculator.ts          # Eval-free math, percentage, base, and unit converter
+    ├── queries.ts             # Shell command, direct URL, and web search prefix parsers
+    ├── system.ts              # Built-in macOS system action definitions
+    └── types.ts               # Shared frontend/backend TypeScript interfaces
 
 src-tauri/src/
 ├── main.rs                # Binary entrypoint
