@@ -3,6 +3,7 @@
     import { listen, type UnlistenFn } from "@tauri-apps/api/event";
     import { getCurrentWindow } from "@tauri-apps/api/window";
     import { onMount } from "svelte";
+    import { parseAliasAction } from "$lib/alias";
     import { evaluateQuery } from "$lib/calculator";
     import {
         classifyIntent,
@@ -216,6 +217,109 @@
         const nowSecs = Math.floor(Date.now() / 1000);
         const { trimmed, calc, urlTarget, appQuery, sysMatches, prediction } =
             analyzeQuery(appName);
+
+        // Inline alias management ("alias name = cmd", "add alias ...", "remove alias ...")
+        const aliasAction = parseAliasAction(appName);
+        if (aliasAction) {
+            if (aliasAction.action === "add") {
+                const exists = Object.keys(aliases).some(
+                    (k) => k.toLowerCase() === aliasAction.name.toLowerCase(),
+                );
+                const verb = exists ? "Update" : "Add";
+                return {
+                    items: [
+                        {
+                            id: `alias_save:${aliasAction.name.toLowerCase()}`,
+                            title: `${verb} ${aliasAction.name} = ${aliasAction.command}`,
+                            kind: "alias_save",
+                            tag: "alias",
+                            indices: [],
+                            score: 100_000,
+                            aliasName: aliasAction.name,
+                            command: aliasAction.command,
+                            copyValue: `${aliasAction.name} = "${aliasAction.command}"`,
+                        },
+                    ],
+                    badge: "alias",
+                };
+            }
+
+            if (aliasAction.action === "add_hint") {
+                const title = aliasAction.name
+                    ? `${aliasAction.name} = command`
+                    : "alias name = command";
+                return {
+                    items: [
+                        {
+                            id: "hint:alias",
+                            title,
+                            kind: "hint",
+                            tag: "alias",
+                            indices: [],
+                            score: 0,
+                        },
+                    ],
+                    badge: "alias",
+                };
+            }
+
+            // Remove alias mode: list matching configured aliases
+            const removeItems: LauncherItem[] = [];
+            for (const [name, command] of Object.entries(aliases)) {
+                if (!aliasAction.query) {
+                    removeItems.push({
+                        id: `alias_delete:${name.toLowerCase()}`,
+                        title: `Remove ${name}`,
+                        kind: "alias_delete",
+                        tag: "alias",
+                        indices: [],
+                        score: 0,
+                        aliasName: name,
+                        command,
+                        copyValue: command,
+                    });
+                    continue;
+                }
+                const match = fuzzyMatch(aliasAction.query, name);
+                if (match) {
+                    removeItems.push({
+                        id: `alias_delete:${name.toLowerCase()}`,
+                        title: `Remove ${name}`,
+                        kind: "alias_delete",
+                        tag: "alias",
+                        indices: match.indices.map((i) => i + 7),
+                        score: match.score,
+                        aliasName: name,
+                        command,
+                        copyValue: command,
+                    });
+                }
+            }
+
+            removeItems.sort(
+                (a, b) =>
+                    b.score - a.score ||
+                    a.title.toLowerCase().localeCompare(b.title.toLowerCase()),
+            );
+
+            if (removeItems.length === 0) {
+                return {
+                    items: [
+                        {
+                            id: "hint:alias-remove-empty",
+                            title: "no matching aliases",
+                            kind: "hint",
+                            tag: "alias",
+                            indices: [],
+                            score: 0,
+                        },
+                    ],
+                    badge: "alias",
+                };
+            }
+
+            return { items: removeItems, badge: "alias" };
+        }
 
         // Empty query: show apps and standalone aliases ranked by frecency
         if (!trimmed || !prediction) {
@@ -513,6 +617,29 @@
                 appName: item.title,
             });
             await hideWindow();
+            return;
+        }
+
+        if (item.kind === "alias_save" && item.aliasName && item.command) {
+            await invoke("save_alias", {
+                name: item.aliasName,
+                command: item.command,
+            });
+            await refreshData();
+            appName = "";
+            fileResults = [];
+            lastFileKey = "";
+            selectedIndex = 0;
+            return;
+        }
+
+        if (item.kind === "alias_delete" && item.aliasName) {
+            await invoke("delete_alias", { name: item.aliasName });
+            await refreshData();
+            appName = "";
+            fileResults = [];
+            lastFileKey = "";
+            selectedIndex = 0;
             return;
         }
 

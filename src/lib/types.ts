@@ -42,6 +42,8 @@ export interface FrontendConfig {
 export type LauncherItemKind =
     | "app"
     | "alias"
+    | "alias_save"
+    | "alias_delete"
     | "calc"
     | "shell"
     | "url"
@@ -72,8 +74,10 @@ export interface LauncherItem {
     displayPath?: string;
     /** Whether a `file` item is a directory eligible for `Tab` completion. */
     isDir?: boolean;
-    /** Shell command executed for `alias` and `shell` items. */
+    /** Shell command executed for `alias`, `alias_save`, and `shell` items. */
     command?: string;
+    /** Target alias name for `alias_save` and `alias_delete` items. */
+    aliasName?: string;
     /** Target `http(s)` URL opened for `url` and `web` items. */
     url?: string;
     /** Backend action identifier for `system` items. */
