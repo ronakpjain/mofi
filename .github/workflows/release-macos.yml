@@ -2,11 +2,8 @@ name: Release macOS
 
 on:
   push:
-    branches: [master]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-  workflow_dispatch:
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
@@ -32,9 +29,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Get commit hash
-        id: commit
-        run: echo "hash=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Prepare release notes
+        id: release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "macOS release for \`${GITHUB_REF_NAME}\`." > release-notes.md
+          fi
 
       - name: Download macOS artifacts
         uses: actions/download-artifact@v4
@@ -45,10 +52,9 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ steps.commit.outputs.hash }}
-          name: Build ${{ steps.commit.outputs.hash }}
-          body: |
-            Automated macOS build for commit `${{ steps.commit.outputs.hash }}`
+          tag_name: ${{ github.ref_name }}
+          name: mofi ${{ steps.release.outputs.version }}
+          body_path: release-notes.md
           files: artifacts/**/*
           draft: false
-          prerelease: true
+          prerelease: false
